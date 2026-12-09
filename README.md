@@ -7,7 +7,7 @@ A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox
 ## What's here
 
 - `src/unipile/client.ts` — small typed Unipile client (built-in `fetch`, no runtime deps): list accounts, list chats, list/send messages. `outboundHosts()` returns the host list to declare in the manifest.
-- `scripts/smoke.ts` — live check against your Unipile workspace; prints only counts, ids and timestamps (no message text or names).
+- `scripts/smoke.ts` — live check against your Unipile workspace; prints only counts and statuses (no ids, hosts, message text or names: CI logs are public).
 - `plugin/manifest.draft.json` — placeholder manifest.
 
 ## Dev setup

@@ -5,9 +5,12 @@
  */
 import { UnipileClient, UnipileError, configFromEnv } from "../src/unipile/client.js";
 
+let step = "config";
+
 async function main(): Promise<void> {
   const client = new UnipileClient(configFromEnv());
 
+  step = "list accounts";
   const accounts = await client.listAccounts();
   console.log(`accounts: ${accounts.items.length}`);
   const ig = accounts.items.find((a) => a.type === "INSTAGRAM");
@@ -18,20 +21,20 @@ async function main(): Promise<void> {
   }
   console.log(`instagram account: found, status=${ig.sources?.map((s) => s.status).join(",") ?? "?"}`);
 
+  step = "list chats";
   const chats = await client.listChats(ig.id, { limit: 5 });
   console.log(`chats: ${chats.items.length}`);
   const first = chats.items[0];
   if (!first) return;
+  step = "list messages";
   const msgs = await client.listMessages(first.id, { limit: 5 });
   console.log(`messages in first chat: ${msgs.items.length}`);
   console.log(`  of which sent by us: ${msgs.items.filter((m) => m.is_sender).length}`);
 }
 
 main().catch((err: unknown) => {
-  if (err instanceof UnipileError) {
-    console.error(`smoke failed: ${err.message} (status ${err.status ?? "n/a"})`);
-  } else {
-    console.error(`smoke failed: ${err instanceof Error ? err.message : "unknown error"}`);
-  }
+  // Error messages carry request paths with account and chat ids: print only the step and status.
+  const status = err instanceof UnipileError ? (err.status ?? "n/a") : "n/a";
+  console.error(`smoke failed at ${step} (status ${status})`);
   process.exitCode = 1;
 });
