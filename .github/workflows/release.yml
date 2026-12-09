@@ -25,7 +25,7 @@ jobs:
           mkdir -p release/package
           cp -r dist plugin package.json release/package/
           tar -czf "agentradar-plugin-unipile-${GITHUB_REF_NAME}.tar.gz" -C release package
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: agentradar-plugin-unipile-*.tar.gz
           generate_release_notes: true

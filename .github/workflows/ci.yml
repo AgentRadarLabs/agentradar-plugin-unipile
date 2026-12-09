@@ -24,13 +24,14 @@ jobs:
   smoke:
     needs: build
     runs-on: ubuntu-latest
-    env:
-      UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
     steps:
+      # The key is only ever in the smoke step's environment; the gate sees just whether it exists.
       - name: Check secrets
         id: gate
+        env:
+          HAS_KEY: ${{ secrets.UNIPILE_API_KEY != '' }}
         run: |
-          if [ -n "$UNIPILE_API_KEY" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "Smoke skipped: secrets not configured"; fi
+          if [ "$HAS_KEY" = "true" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "Smoke skipped: secrets not configured"; fi
       - if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@v4
       - if: steps.gate.outputs.run == 'true'
@@ -41,4 +42,6 @@ jobs:
       - if: steps.gate.outputs.run == 'true'
         run: npm ci
       - if: steps.gate.outputs.run == 'true'
+        env:
+          UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
         run: npm run smoke
