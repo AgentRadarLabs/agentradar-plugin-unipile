@@ -7,8 +7,20 @@ A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox
 ## What's here
 
 - `src/unipile/client.ts` — small typed Unipile v2 client (built-in `fetch`, no runtime deps) for the fixed base URL `https://api.unipile.com/v2/`: list accounts, list chats, list/send messages. `outboundHosts()` returns the host list to declare in the manifest.
+- `src/channel/` — Instagram channel layer, independent of the (unpublished) plugin SDK; see "Channel layer" below.
 - `scripts/smoke.ts` — live check against your Unipile account; prints only counts and statuses (no ids, hosts, message text or names: CI logs are public).
 - `plugin/manifest.draft.json` — placeholder manifest.
+
+## Channel layer
+
+`src/channel/instagram.ts` turns the Unipile client into plain inbox primitives, so the future SDK bridge (`inbox.ingest`, `inbox.outbox.pull()/ack`) only has to wire them up:
+
+- `toInbound(accountId, message)` — maps a Unipile message to an `InboundMessage`; `null` for deleted messages; `isFromMe` comes from `is_sender`.
+- `pollInbound(client, accountId, state, opts)` — lists recent chats, skips chats whose `last_message_timestamp` is not newer than `state.since`, and returns new messages oldest first, deduped by `externalId`, plus `nextState` to persist. Bounded by `opts.maxChats` (default 20) and `opts.maxPages` (default 3); `truncated` tells you when a bound cut the poll short.
+- `sendOutbound(client, msg)` — sends one message; never throws, returns `{ id, ok, providerMessageId?, error? }`.
+- `findInstagramAccount(client)` — the Instagram account to use, preferring status `running`.
+
+Types live in `src/channel/types.ts`. Everything is covered by mocked-fetch tests.
 
 ## Dev setup
 

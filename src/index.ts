@@ -1,1 +1,3 @@
 export * from "./unipile/client.js";
+export * from "./channel/types.js";
+export * from "./channel/instagram.js";
