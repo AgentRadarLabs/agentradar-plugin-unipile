@@ -1,0 +1,18 @@
+{
+  "_draft": "DRAFT / PLACEHOLDER. Not a valid AgentRadar manifest: replace once the AgentRadar plugin SDK and manifest schema are published. Field names below are guesses.",
+  "id": "unipile-instagram",
+  "name": "Unipile Instagram",
+  "version": "0.1.0",
+  "repo": "AgentRadarLabs/agentradar-plugin-unipile",
+  "release": "https://github.com/AgentRadarLabs/agentradar-plugin-unipile/releases",
+  "entry": "dist/index.js",
+  "runtime": "node20",
+  "inbox": { "channels": ["instagram"] },
+  "outboundHosts": ["<UNIPILE_DSN host:port, e.g. api1.unipile.com:13111 — fill in once known>"],
+  "keys": [
+    { "name": "UNIPILE_API_KEY", "scope": "plugin-saved", "secret": true },
+    { "name": "UNIPILE_DSN", "scope": "plugin-saved", "secret": false }
+  ],
+  "price": 0,
+  "permissions": ["inbox"]
+}
