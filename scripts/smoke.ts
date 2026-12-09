@@ -18,7 +18,9 @@ async function main(): Promise<void> {
     const all = await client.listAccounts({ limit: 100 });
     const counts = new Map<string, number>();
     for (const a of all.data) counts.set(a.provider, (counts.get(a.provider) ?? 0) + 1);
-    const summary = [...counts].map(([p, n]) => `${p}=${n}`).join(",") || "none";
+    const summary = [...counts, ...(counts.has("instagram") ? [] : [["instagram", 0] as const])]
+      .map(([p, n]) => `${p}=${n}`)
+      .join(",");
     console.log(`no instagram account (accounts by provider: ${summary}${all.has_more ? ", more pages" : ""})`);
     process.exitCode = 2;
     return;
