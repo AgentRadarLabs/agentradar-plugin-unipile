@@ -65,8 +65,13 @@ describe("toInbound", () => {
     });
   });
 
-  it("omits text for attachment-only messages and counts attachments defensively", () => {
-    const m = { ...msg("m2", "2026-03-01T10:00:00Z"), attachments: [{}, {}] } as UnipileMessage;
+  it("omits text for attachment-only messages and counts typed attachments", () => {
+    const m = msg("m2", "2026-03-01T10:00:00Z", {
+      attachments: [
+        { id: "a1", type: "img", mimetype: "image/jpeg", is_inline: false },
+        { id: "a2", type: "video", is_unavailable: true },
+      ],
+    });
     delete (m as { text?: string }).text;
     const r = toInbound(ACC, m)!;
     expect("text" in r).toBe(false);
@@ -75,6 +80,12 @@ describe("toInbound", () => {
 
   it("returns null for deleted messages", () => {
     expect(toInbound(ACC, msg("m3", "2026-03-01T10:00:00Z", { is_deleted: true }))).toBeNull();
+  });
+
+  it("returns null for event (reaction) and hidden messages, keeps edited ones", () => {
+    expect(toInbound(ACC, msg("e1", "2026-03-01T10:00:00Z", { is_event: true, event_type: "reaction" }))).toBeNull();
+    expect(toInbound(ACC, msg("h1", "2026-03-01T10:00:00Z", { is_hidden: true }))).toBeNull();
+    expect(toInbound(ACC, msg("ok", "2026-03-01T10:00:00Z", { is_event: false, is_hidden: false, is_edited: true }))).not.toBeNull();
   });
 });
 
@@ -95,7 +106,7 @@ describe("pollInbound", () => {
     expect(r.truncated).toBe(false);
   });
 
-  it("skips chats not newer than since and filters old messages", async () => {
+  it("skips chats older than since and filters already-seen messages", async () => {
     const client = mockClient({
       listChats: vi.fn(async () => ({
         data: [chat("c1", "2026-03-01T12:00:00Z"), chat("old", "2026-03-01T09:00:00Z"), chat("same", "2026-03-01T10:00:00Z")],
@@ -104,9 +115,8 @@ describe("pollInbound", () => {
         data: [msg("m_old", "2026-03-01T10:00:00Z"), msg("m_new", "2026-03-01T12:00:00Z")],
       })),
     });
-    const r = await pollInbound(client, ACC, { since: "2026-03-01T10:00:00Z" });
-    expect(client.listMessages).toHaveBeenCalledTimes(1);
-    expect(client.listMessages.mock.calls[0]![1]).toBe("c1");
+    const r = await pollInbound(client, ACC, { since: "2026-03-01T10:00:00Z", seenAtSince: ["m_old"] });
+    expect(client.listMessages.mock.calls.map((c) => c[1])).toEqual(["c1", "same"]); // "old" is skipped; "same" is at since, so still checked
     expect(r.messages.map((m) => m.externalId)).toEqual(["m_new"]);
   });
 
@@ -162,6 +172,166 @@ describe("pollInbound", () => {
     const client = mockClient({ listChats: vi.fn(async () => ({})) });
     const r = await pollInbound(client, ACC);
     expect(r).toEqual({ messages: [], nextState: {}, truncated: false });
+  });
+});
+
+/** Fake paged endpoint: newest-first items served `size` at a time via opaque cursors "p1", "p2", ... */
+function paged<T>(items: T[], size: number) {
+  return vi.fn(async (...args: unknown[]) => {
+    const o = (args[args.length - 1] ?? {}) as { cursor?: string };
+    const start = o.cursor ? Number(o.cursor.slice(1)) * size : 0;
+    const data = items.slice(start, start + size);
+    const more = start + size < items.length;
+    return { object: "list", data, next_cursor: more ? `p${start / size + 1}` : null };
+  });
+}
+
+const rateLimited = () => new UnipileError("GET /x -> 429 Too Many Requests", 429);
+
+describe("pollInbound early stop", () => {
+  it("stops paging a chat once a page reaches messages older than since (not truncated)", async () => {
+    const msgs = [
+      msg("m5", "2026-03-01T15:00:00Z"), msg("m4", "2026-03-01T14:00:00Z"),
+      msg("m3", "2026-03-01T13:00:00Z"), msg("m2", "2026-03-01T12:00:00Z"),
+      msg("m1", "2026-03-01T11:00:00Z"), msg("m0", "2026-03-01T10:00:00Z"),
+    ];
+    const listMessages = paged(msgs, 2);
+    const client = mockClient({ listChats: paged([chat("c1", "2026-03-01T15:00:00Z")], 10), listMessages });
+    const r = await pollInbound(client, ACC, { since: "2026-03-01T12:30:00Z" }, { pageSize: 2, maxPages: 10 });
+    expect(listMessages).toHaveBeenCalledTimes(2); // page 2 holds m3 (new) and m2 (older): stop
+    expect(r.messages.map((m) => m.externalId)).toEqual(["m3", "m4", "m5"]);
+    expect(r.truncated).toBe(false);
+  });
+
+  it("stops walking chats once a page shows a chat older than since", async () => {
+    const chats = [
+      chat("c1", "2026-03-01T15:00:00Z"), chat("c2", "2026-03-01T14:00:00Z"),
+      chat("c3", "2026-03-01T09:00:00Z"), chat("c4", "2026-03-01T08:00:00Z"),
+      chat("c5", "2026-03-01T07:00:00Z"), chat("c6", "2026-03-01T06:00:00Z"),
+    ];
+    const listChats = paged(chats, 2);
+    const listMessages = vi.fn(async (_a: string, id: string) => ({
+      data: [msg(`m_${id}`, id === "c1" ? "2026-03-01T15:00:00Z" : "2026-03-01T14:00:00Z", { chat_id: id })],
+    }));
+    const client = mockClient({ listChats, listMessages });
+    const r = await pollInbound(client, ACC, { since: "2026-03-01T10:00:00Z" }, { pageSize: 2, maxChats: 6, maxPages: 5 });
+    expect(listChats).toHaveBeenCalledTimes(2); // page 2 holds c3, older than since: no page 3
+    expect(listMessages.mock.calls.map((c) => c[1])).toEqual(["c1", "c2"]);
+    expect(r.messages.map((m) => m.externalId)).toEqual(["m_c2", "m_c1"]);
+    expect(r.truncated).toBe(false);
+  });
+
+  it("stays correct when the order assumption breaks (per-message filter still applies)", async () => {
+    // an older message sits before a newer one on the page: both are examined, only the newer is returned
+    const client = mockClient({
+      listChats: paged([chat("c1", "2026-03-01T15:00:00Z")], 10),
+      listMessages: paged([msg("old", "2026-03-01T09:00:00Z"), msg("new", "2026-03-01T15:00:00Z")], 10),
+    });
+    const r = await pollInbound(client, ACC, { since: "2026-03-01T10:00:00Z" });
+    expect(r.messages.map((m) => m.externalId)).toEqual(["new"]);
+  });
+});
+
+describe("pollInbound same-millisecond handling", () => {
+  const T = "2026-03-01T12:00:00.000Z";
+
+  it("records the ids at the newest timestamp in seenAtSince", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", T)], 10),
+      listMessages: paged([msg("b", T), msg("a", T), msg("z", "2026-03-01T11:00:00Z")], 10),
+    });
+    const r = await pollInbound(client, ACC, {});
+    expect(r.nextState).toEqual({ since: T, seenAtSince: ["a", "b"] });
+  });
+
+  it("returns an unseen message at since but skips already-seen ones", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", T)], 10),
+      listMessages: paged([msg("c", T), msg("b", T), msg("a", T)], 10),
+    });
+    const r = await pollInbound(client, ACC, { since: T, seenAtSince: ["a", "b"] });
+    expect(r.messages.map((m) => m.externalId)).toEqual(["c"]);
+    expect(r.nextState).toEqual({ since: T, seenAtSince: ["a", "b", "c"] });
+  });
+
+  it("does not skip a chat whose last message is exactly at since", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", T)], 10),
+      listMessages: paged([msg("new", T)], 10),
+    });
+    const r = await pollInbound(client, ACC, { since: T });
+    expect(client.listMessages).toHaveBeenCalledTimes(1);
+    expect(r.messages.map((m) => m.externalId)).toEqual(["new"]);
+  });
+
+  it("is backward compatible: missing seenAtSince means none seen, and old since-only state is kept when idle", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", T)], 10),
+      listMessages: paged([msg("x", T)], 10),
+    });
+    expect((await pollInbound(client, ACC, { since: T })).messages).toHaveLength(1);
+    const idle = mockClient({ listChats: paged([chat("c1", "2026-03-01T09:00:00Z")], 10), listMessages: vi.fn() });
+    expect((await pollInbound(idle, ACC, { since: T, seenAtSince: ["x"] })).nextState).toEqual({ since: T, seenAtSince: ["x"] });
+  });
+
+  it("resets seenAtSince when since moves forward", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", "2026-03-01T13:00:00Z")], 10),
+      listMessages: paged([msg("n", "2026-03-01T13:00:00Z")], 10),
+    });
+    const r = await pollInbound(client, ACC, { since: T, seenAtSince: ["a"] });
+    expect(r.nextState).toEqual({ since: "2026-03-01T13:00:00.000Z", seenAtSince: ["n"] });
+  });
+});
+
+describe("pollInbound truncation", () => {
+  const old = { since: "2026-03-01T10:00:00.000Z", seenAtSince: ["s1"] };
+
+  it("keeps the old state but still returns the fetched messages when maxPages cuts a chat", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", "2026-03-01T15:00:00Z")], 10),
+      listMessages: paged([msg("m4", "2026-03-01T15:00:00Z"), msg("m3", "2026-03-01T14:00:00Z"), msg("m2", "2026-03-01T13:00:00Z"), msg("m1", "2026-03-01T12:00:00Z")], 1),
+    });
+    const r = await pollInbound(client, ACC, old, { pageSize: 1, maxPages: 2 });
+    expect(r.truncated).toBe(true);
+    expect(r.messages.map((m) => m.externalId)).toEqual(["m3", "m4"]);
+    expect(r.nextState).toEqual(old);
+  });
+
+  it("keeps the old state when maxChats cuts the chat list", async () => {
+    const client = mockClient({
+      listChats: paged([chat("c1", "2026-03-01T15:00:00Z"), chat("c2", "2026-03-01T14:00:00Z"), chat("c3", "2026-03-01T13:00:00Z")], 10),
+      listMessages: vi.fn(async (_a: string, id: string) => ({ data: [msg(`m_${id}`, "2026-03-01T15:00:00Z", { chat_id: id })] })),
+    });
+    const r = await pollInbound(client, ACC, old, { maxChats: 2 });
+    expect(r.truncated).toBe(true);
+    expect(r.messages).toHaveLength(2);
+    expect(r.nextState).toEqual(old);
+  });
+
+  it("returns a truncated result with the old state when a 429 survives the retries mid-poll", async () => {
+    const listMessages = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [msg("m1", "2026-03-01T15:00:00Z", { chat_id: "c1" })] })
+      .mockRejectedValueOnce(rateLimited());
+    const client = mockClient({
+      listChats: paged([chat("c1", "2026-03-01T15:00:00Z"), chat("c2", "2026-03-01T14:00:00Z")], 10),
+      listMessages,
+    });
+    const r = await pollInbound(client, ACC, old);
+    expect(r.truncated).toBe(true);
+    expect(r.messages.map((m) => m.externalId)).toEqual(["m1"]);
+    expect(r.nextState).toEqual(old);
+  });
+
+  it("handles a rate limit while listing chats, without throwing", async () => {
+    const client = mockClient({ listChats: vi.fn().mockRejectedValue(rateLimited()), listMessages: vi.fn() });
+    expect(await pollInbound(client, ACC, old)).toEqual({ messages: [], nextState: old, truncated: true });
+  });
+
+  it("still throws other errors", async () => {
+    const client = mockClient({ listChats: vi.fn().mockRejectedValue(new UnipileError("GET /x -> 401 Unauthorized", 401)) });
+    await expect(pollInbound(client, ACC, old)).rejects.toMatchObject({ status: 401 });
   });
 });
 

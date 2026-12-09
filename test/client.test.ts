@@ -96,3 +96,78 @@ describe("UnipileClient", () => {
     expect((err as Error).message).toContain("[REDACTED]");
   });
 });
+
+describe("retry on 429/503", () => {
+  const ok = { object: "Accounts", data: [], has_more: false };
+  const res = (status: number, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(status === 200 ? ok : { title: "Too Many Requests" }), { status, headers });
+
+  function setup(responses: Response[], extra: { maxRetries?: number } = {}) {
+    const queue = [...responses];
+    const f = vi.fn(async (_u: URL | string, _i?: RequestInit) => queue.shift() ?? res(200));
+    const sleep = vi.fn(async (_ms: number) => {});
+    const client = new UnipileClient({ apiKey: KEY, fetch: f as unknown as typeof fetch, sleep, ...extra });
+    return { f, sleep, client };
+  }
+
+  it("retries a GET after 429 and honours Retry-After seconds exactly", async () => {
+    const { f, sleep, client } = setup([res(429, { "retry-after": "2" }), res(200)]);
+    await expect(client.listAccounts()).resolves.toMatchObject({ data: [] });
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([2000]);
+  });
+
+  it("honours a Retry-After HTTP date", async () => {
+    const date = new Date(Date.now() + 5_000).toUTCString();
+    const { sleep, client } = setup([res(503, { "retry-after": date }), res(200)]);
+    await client.listAccounts();
+    const waited = sleep.mock.calls[0]![0];
+    expect(waited).toBeGreaterThan(3_000);
+    expect(waited).toBeLessThanOrEqual(5_000);
+  });
+
+  it("backs off exponentially with small jitter when there is no Retry-After", async () => {
+    const { f, sleep, client } = setup([res(429), res(429), res(429), res(200)]);
+    await client.listAccounts();
+    expect(f).toHaveBeenCalledTimes(4);
+    const waits = sleep.mock.calls.map((c) => c[0]);
+    [1000, 2000, 4000].forEach((base, i) => {
+      expect(waits[i]).toBeGreaterThanOrEqual(base);
+      expect(waits[i]).toBeLessThan(base + 250);
+    });
+  });
+
+  it("gives up after 3 retries and throws the 429", async () => {
+    const { f, sleep, client } = setup([res(429), res(429), res(429), res(429), res(200)]);
+    await expect(client.listAccounts()).rejects.toMatchObject({ name: "UnipileError", status: 429 });
+    expect(f).toHaveBeenCalledTimes(4);
+    expect(sleep).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not wait longer than ~30s in total", async () => {
+    const { f, sleep, client } = setup([res(429, { "retry-after": "60" }), res(200)]);
+    await expect(client.listAccounts()).rejects.toMatchObject({ status: 429 });
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    const second = setup([res(429, { "retry-after": "20" }), res(429, { "retry-after": "20" }), res(200)]);
+    await expect(second.client.listAccounts()).rejects.toMatchObject({ status: 429 });
+    expect(second.sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry other errors, and maxRetries 0 disables retrying", async () => {
+    const a = setup([res(401), res(200)]);
+    await expect(a.client.listAccounts()).rejects.toMatchObject({ status: 401 });
+    expect(a.f).toHaveBeenCalledTimes(1);
+    const b = setup([res(429), res(200)], { maxRetries: 0 });
+    await expect(b.client.listAccounts()).rejects.toMatchObject({ status: 429 });
+    expect(b.f).toHaveBeenCalledTimes(1);
+  });
+
+  it("never retries the POST send", async () => {
+    const { f, sleep, client } = setup([res(429, { "retry-after": "1" }), res(200)]);
+    await expect(client.sendMessage("acc_1", "chat1", "hi")).rejects.toMatchObject({ status: 429 });
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+});
+

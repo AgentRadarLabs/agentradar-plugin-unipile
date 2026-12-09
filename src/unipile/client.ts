@@ -19,6 +19,32 @@ export interface UnipileConfig {
   timeoutMs?: number;
   /** Injectable fetch, for tests. */
   fetch?: typeof fetch;
+  /** Injectable sleep used between retries, for tests (default: setTimeout). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Max automatic retries of a GET answered with 429 or 503 (default 3; 0 disables). POSTs are never retried. */
+  maxRetries?: number;
+}
+
+/** Total time a single request may spend waiting between retries; a longer wait is not attempted. */
+const MAX_TOTAL_RETRY_WAIT_MS = 30_000;
+const BACKOFF_BASE_MS = 1_000;
+const BACKOFF_JITTER_MS = 250;
+const RETRYABLE_STATUSES = new Set([429, 503]);
+
+const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait in ms from a Retry-After header (seconds or HTTP date), or undefined when absent/unparseable. */
+function parseRetryAfter(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return Math.round(Number(trimmed) * 1000);
+  const date = Date.parse(trimmed);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+}
+
+/** True for the errors a poll treats as "rate limited / temporarily unavailable" (429, 503). */
+export function isRateLimitError(err: unknown): err is UnipileError {
+  return err instanceof UnipileError && err.status !== undefined && RETRYABLE_STATUSES.has(err.status);
 }
 
 export type UnipileProvider =
@@ -64,6 +90,18 @@ export interface UnipileChat {
   last_message_timestamp?: string;
 }
 
+export interface UnipileAttachment {
+  id: string;
+  type: string;
+  mimetype?: string;
+  url?: string;
+  file_size?: number;
+  media_type?: string;
+  is_inline?: boolean;
+  is_unavailable?: boolean;
+  author?: unknown;
+}
+
 export interface UnipileMessage {
   object: "Message";
   id: string;
@@ -77,6 +115,12 @@ export interface UnipileMessage {
   is_deleted: boolean;
   is_seen: boolean;
   is_delivered: boolean;
+  attachments?: UnipileAttachment[];
+  /** True for non-message events such as reactions (see event_type). */
+  is_event?: boolean;
+  event_type?: string;
+  is_hidden?: boolean;
+  is_edited?: boolean;
 }
 
 export interface UnipileMessageSent {
@@ -134,6 +178,8 @@ export class UnipileClient {
   private readonly apiKey: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly maxRetries: number;
 
   constructor(config: UnipileConfig) {
     if (!config.apiKey) throw new UnipileError("apiKey is required", undefined);
@@ -141,6 +187,8 @@ export class UnipileClient {
     this.base = (config.baseUrl ?? UNIPILE_BASE_URL).replace(/\/+$/, "");
     this.timeoutMs = config.timeoutMs ?? 15_000;
     this.fetchImpl = config.fetch ?? fetch;
+    this.sleep = config.sleep ?? defaultSleep;
+    this.maxRetries = Math.max(0, config.maxRetries ?? 3);
   }
 
   get host(): string {
@@ -191,20 +239,39 @@ export class UnipileClient {
     for (const [k, v] of Object.entries(opts.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
-    let res: Response;
-    try {
-      const headers: Record<string, string> = { "X-API-KEY": this.apiKey, Accept: "application/json" };
-      const init: RequestInit = { method, headers, signal: AbortSignal.timeout(this.timeoutMs) };
-      if (opts.body !== undefined) {
-        headers["Content-Type"] = "application/json";
-        init.body = JSON.stringify(opts.body);
-      }
-      res = await this.fetchImpl(url, init);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new UnipileError(redact(`${method} ${path} failed: ${msg}`, this.apiKey), undefined);
+    const headers: Record<string, string> = { "X-API-KEY": this.apiKey, Accept: "application/json" };
+    const init: RequestInit = { method, headers };
+    if (opts.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
     }
-    const raw = await res.text();
+    // Only GETs retry: a POST send that got 429/503 might still have gone out, and retrying could double-send.
+    const maxRetries = method === "GET" ? this.maxRetries : 0;
+    let waited = 0;
+    for (let attempt = 0; ; attempt++) {
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new UnipileError(redact(`${method} ${path} failed: ${msg}`, this.apiKey), undefined);
+      }
+      const raw = await res.text();
+      if (!res.ok && RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
+        const delay =
+          parseRetryAfter(res.headers.get("retry-after")) ??
+          BACKOFF_BASE_MS * 2 ** attempt + Math.random() * BACKOFF_JITTER_MS;
+        if (waited + delay <= MAX_TOTAL_RETRY_WAIT_MS) {
+          waited += delay;
+          await this.sleep(delay);
+          continue;
+        }
+      }
+      return this.parse<T>(method, path, res, raw);
+    }
+  }
+
+  private parse<T>(method: string, path: string, res: Response, raw: string): T {
     let parsed: unknown;
     try {
       parsed = raw ? JSON.parse(raw) : undefined;

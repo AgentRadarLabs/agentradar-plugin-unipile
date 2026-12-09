@@ -15,10 +15,14 @@ A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox
 
 `src/channel/instagram.ts` turns the Unipile client into plain inbox primitives, so the future SDK bridge (`inbox.ingest`, `inbox.outbox.pull()/ack`) only has to wire them up:
 
-- `toInbound(accountId, message)` — maps a Unipile message to an `InboundMessage`; `null` for deleted messages; `isFromMe` comes from `is_sender`.
-- `pollInbound(client, accountId, state, opts)` — lists recent chats, skips chats whose `last_message_timestamp` is not newer than `state.since`, and returns new messages oldest first, deduped by `externalId`, plus `nextState` to persist. Bounded by `opts.maxChats` (default 20) and `opts.maxPages` (default 3); `truncated` tells you when a bound cut the poll short.
+- `toInbound(accountId, message)` — maps a Unipile message to an `InboundMessage`; `null` for deleted, hidden and event messages (reactions etc.); `isFromMe` comes from `is_sender`.
+- `pollInbound(client, accountId, state, opts)` — Unipile pages chats and messages by cursor, newest first, so the poll stops paging a chat (and walking chats) as soon as it reaches data older than `state.since`. Returns new messages oldest first, deduped by `externalId`, plus `nextState` to persist. Bounded by `opts.maxChats` (default 20) and `opts.maxPages` (default 3).
+  - State: `since` is the newest `sentAt` returned and `seenAtSince` the ids of the returned messages at exactly that timestamp, so messages sharing a millisecond are not lost (a missing `seenAtSince` means none). Nothing new = state unchanged.
+  - Truncation: when a bound cuts the poll short, or Unipile still answers 429/503 after the client's retries, `truncated` is `true`, `nextState` is the **old** state unchanged (it is not safe to advance), and the messages fetched so far are still returned. The next poll returns them again, so the consumer must dedupe by `externalId`. Other errors throw.
 - `sendOutbound(client, msg)` — sends one message; never throws, returns `{ id, ok, providerMessageId?, error? }`.
 - `findInstagramAccount(client)` — the Instagram account to use, preferring status `running`.
+
+Retry policy (client): a GET answered with 429 or 503 is retried up to 3 times, waiting `Retry-After` (seconds or HTTP date) or else 1s, 2s, 4s plus a little jitter; a retry that would push the total wait past ~30s is not attempted. The POST send is never retried, to avoid double-sending.
 
 Types live in `src/channel/types.ts`. Everything is covered by mocked-fetch tests.
 

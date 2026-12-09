@@ -37,6 +37,8 @@ export interface SendResult {
 export interface PollState {
   /** ISO timestamp of the newest message already handed over. */
   since?: string;
+  /** externalIds of the handed-over messages whose sentAt equals `since` (so same-millisecond messages are not lost). Missing = none. */
+  seenAtSince?: string[];
 }
 
 export interface PollOptions {
@@ -52,6 +54,9 @@ export interface PollResult {
   /** Oldest first, deduped by externalId. */
   messages: InboundMessage[];
   nextState: PollState;
-  /** True when a bound (maxChats / maxPages) cut the poll short, so older items may have been skipped. */
+  /**
+   * True when a bound (maxChats / maxPages) or a rate limit cut the poll short, so older items may have been
+   * skipped. Then nextState is the OLD state, unchanged; `messages` still holds what was fetched.
+   */
   truncated: boolean;
 }
