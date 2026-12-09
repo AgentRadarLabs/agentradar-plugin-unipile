@@ -21,7 +21,7 @@ export interface UnipileConfig {
   fetch?: typeof fetch;
   /** Injectable sleep used between retries, for tests (default: setTimeout). */
   sleep?: (ms: number) => Promise<void>;
-  /** Max automatic retries of a GET answered with 429 or 503 (default 3; 0 disables). POSTs are never retried. */
+  /** Max automatic retries of a GET answered with 429 or 503 (default 3; 0 disables). POST/DELETE are never retried. */
   maxRetries?: number;
 }
 
@@ -123,6 +123,21 @@ export interface UnipileMessage {
   is_edited?: boolean;
 }
 
+/** One inbox of an account (Instagram: INBOX "Primary inbox", PENDING "Message requests", PARTNERSHIP "Partnership messages"). */
+export interface UnipileInbox {
+  object?: string;
+  id: string;
+  description?: string;
+  disabled?: boolean;
+}
+
+/** Answer of POST /chats/send: a new chat was started with its first message. */
+export interface UnipileChatStarted {
+  object: "ChatStarted";
+  chat_id: string;
+  message_id: string;
+}
+
 export interface UnipileMessageSent {
   object: "MessageSent";
   /** A string, several strings (attachments sent separately by some providers) or null. */
@@ -208,6 +223,20 @@ export class UnipileClient {
     });
   }
 
+  /** GET /v2/{account_id}/inboxes */
+  listInboxes(accountId: string): Promise<UnipileList<UnipileInbox>> {
+    return this.request("GET", `/${encodeURIComponent(accountId)}/inboxes`);
+  }
+
+  /** GET /v2/{account_id}/inboxes/{inbox_id}/chats (same Chat shape and cursor paging as listChats). */
+  listInboxChats(accountId: string, inboxId: string, opts: ListOptions = {}): Promise<UnipileList<UnipileChat>> {
+    return this.request(
+      "GET",
+      `/${encodeURIComponent(accountId)}/inboxes/${encodeURIComponent(inboxId)}/chats`,
+      { query: { ...opts } },
+    );
+  }
+
   /** GET /v2/{account_id}/chats/{chat_id}/messages */
   listMessages(
     accountId: string,
@@ -230,8 +259,23 @@ export class UnipileClient {
     );
   }
 
+  /** POST /v2/{account_id}/chats/send: start a chat with a user (JSON body {text, users_ids}). */
+  startChat(accountId: string, userId: string, text: string): Promise<UnipileChatStarted> {
+    return this.request("POST", `/${encodeURIComponent(accountId)}/chats/send`, {
+      body: { text, users_ids: userId },
+    });
+  }
+
+  /** DELETE /v2/{account_id}/chats/{chat_id}/messages/{message_id} (204, no body). */
+  async deleteMessage(accountId: string, chatId: string, messageId: string): Promise<void> {
+    await this.request(
+      "DELETE",
+      `/${encodeURIComponent(accountId)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
+    );
+  }
+
   private async request<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     path: string,
     opts: { query?: Record<string, string | number | boolean | undefined>; body?: unknown } = {},
   ): Promise<T> {
@@ -245,7 +289,7 @@ export class UnipileClient {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
-    // Only GETs retry: a POST send that got 429/503 might still have gone out, and retrying could double-send.
+    // Only GETs retry: a POST send (or a DELETE) that got 429/503 might still have gone out, and retrying could double-send.
     const maxRetries = method === "GET" ? this.maxRetries : 0;
     let waited = 0;
     for (let attempt = 0; ; attempt++) {

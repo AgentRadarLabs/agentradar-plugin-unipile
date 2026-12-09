@@ -2,11 +2,13 @@
  * Instagram channel layer on top of the Unipile client: maps Unipile messages to the plugin's inbound
  * shape, polls for new messages and sends outbound ones. No dependency on the AgentRadar plugin SDK.
  */
-import { isRateLimitError } from "../unipile/client.js";
+import { UnipileError, isRateLimitError } from "../unipile/client.js";
 import type {
   ListOptions,
   UnipileAccount,
+  UnipileChat,
   UnipileClient,
+  UnipileInbox,
   UnipileList,
   UnipileMessage,
 } from "../unipile/client.js";
@@ -102,10 +104,38 @@ async function collect<T>(
   return { items, truncated: true };
 }
 
+/** The inbox id whose chats are message requests (a first DM from someone new). */
+const REQUESTS_INBOX_ID = "PENDING";
+
+interface InboxTarget {
+  /** Undefined = the account's default chat list (fallback when inboxes can't be listed). */
+  id: string | undefined;
+}
+
+/** The inboxes to read: every non-disabled one, or the default chat list when inboxes can't be listed. */
+async function readableInboxes(client: UnipileClient, accountId: string): Promise<InboxTarget[]> {
+  let listed: UnipileList<UnipileInbox>;
+  try {
+    listed = await client.listInboxes(accountId);
+  } catch (err) {
+    if (err instanceof UnipileError && (err.status === 404 || err.status === 501)) return [{ id: undefined }];
+    throw err;
+  }
+  const all = Array.isArray(listed?.data) ? listed.data : [];
+  if (all.length === 0) return [{ id: undefined }];
+  return all.filter((i) => i.disabled !== true).map((i) => ({ id: i.id }));
+}
+
 /**
- * Fetch messages newer than state.since across recent chats. Chats and messages are listed newest first
- * (cursor paging), so the walk stops early once it reaches data older than `since`. Messages come back
- * oldest first, deduped by externalId; events (reactions), hidden and deleted messages are skipped.
+ * Fetch messages newer than state.since across recent chats of every non-disabled inbox (primary, message
+ * requests, partnership; the inboxes are listed once per poll, and the default chat list is used when the
+ * account has no inbox listing). Chats and messages are listed newest first (cursor paging), so the walk
+ * stops early once it reaches data older than `since`. maxChats applies per inbox; a chat found in several
+ * inboxes is read once. Messages come back oldest first, deduped by externalId; events (reactions), hidden
+ * and deleted messages are skipped. Messages of the PENDING inbox carry isRequest: true.
+ *
+ * First poll (state.since undefined): reads nothing and returns since = now, unless opts.backfillSince
+ * gives the time to read history from.
  *
  * State: nextState.since is the newest sentAt returned and nextState.seenAtSince the ids of the returned
  * messages at exactly that timestamp (a message at `since` is only skipped when its id is listed, so
@@ -119,27 +149,60 @@ async function collect<T>(
 export async function pollInbound(
   client: UnipileClient,
   accountId: string,
-  state: PollState = {},
+  initial: PollState = {},
   opts: PollOptions = {},
 ): Promise<PollResult> {
+  let state = initial;
+  if (state.since === undefined) {
+    if (opts.backfillSince === undefined) {
+      const now = (opts.now ?? (() => new Date()))();
+      return { messages: [], nextState: { since: now.toISOString(), seenAtSince: [] }, truncated: false };
+    }
+    const backfillMs = toMs(opts.backfillSince);
+    if (backfillMs === undefined) throw new TypeError("backfillSince is not a valid ISO timestamp");
+    state = { since: new Date(backfillMs).toISOString(), seenAtSince: [] };
+  }
   const maxChats = Math.max(1, opts.maxChats ?? DEFAULT_MAX_CHATS);
   const maxPages = Math.max(1, opts.maxPages ?? DEFAULT_MAX_PAGES);
   const pageSize = Math.max(1, opts.pageSize ?? DEFAULT_PAGE_SIZE);
   const sinceMs = toMs(state.since);
   const seenAtSince = new Set(sinceMs !== undefined ? (state.seenAtSince ?? []) : []);
+  const oldState = (): PollState => ({ ...state, ...(state.seenAtSince && { seenAtSince: [...state.seenAtSince] }) });
 
-  // Early stop is strict (<): messages at exactly `since` may still have unseen same-millisecond siblings.
-  const chats = await collect((o) => client.listChats(accountId, o), {
-    pageSize: Math.min(pageSize, maxChats),
-    maxPages,
-    maxItems: maxChats,
-    tolerateRateLimit: true,
-    stop: (page) => sinceMs !== undefined && page.some((c) => (toMs(c.last_message_timestamp) ?? Infinity) < sinceMs),
-  });
-  let truncated = chats.truncated;
+  let inboxes: InboxTarget[];
+  try {
+    inboxes = await readableInboxes(client, accountId);
+  } catch (err) {
+    if (isRateLimitError(err)) return { messages: [], nextState: oldState(), truncated: true };
+    throw err;
+  }
+
+  let truncated = false;
+  // chat id -> is it a message request (a chat listed in several inboxes counts as a request only if all say so)
+  const chats = new Map<string, { chat: UnipileChat; isRequest: boolean }>();
+  for (const inbox of inboxes) {
+    const isRequest = inbox.id === REQUESTS_INBOX_ID;
+    // Early stop is strict (<): messages at exactly `since` may still have unseen same-millisecond siblings.
+    const found = await collect(
+      (o) => (inbox.id === undefined ? client.listChats(accountId, o) : client.listInboxChats(accountId, inbox.id, o)),
+      {
+        pageSize: Math.min(pageSize, maxChats),
+        maxPages,
+        maxItems: maxChats,
+        tolerateRateLimit: true,
+        stop: (page) => sinceMs !== undefined && page.some((c) => (toMs(c.last_message_timestamp) ?? Infinity) < sinceMs),
+      },
+    );
+    if (found.truncated) truncated = true;
+    for (const chat of found.items) {
+      const known = chats.get(chat.id);
+      if (!known) chats.set(chat.id, { chat, isRequest });
+      else if (!isRequest) known.isRequest = false;
+    }
+  }
 
   const byId = new Map<string, InboundMessage>();
-  for (const chat of chats.items) {
+  for (const { chat, isRequest } of chats.values()) {
     const lastMs = toMs(chat.last_message_timestamp);
     if (sinceMs !== undefined && lastMs !== undefined && lastMs < sinceMs) continue;
     const msgs = await collect((o) => client.listMessages(accountId, chat.id, o), {
@@ -157,6 +220,7 @@ export async function pollInbound(
         if (ms < sinceMs) continue;
         if (ms === sinceMs && seenAtSince.has(inbound.externalId)) continue;
       }
+      if (isRequest) inbound.isRequest = true;
       byId.set(inbound.externalId, inbound);
     }
   }
@@ -164,7 +228,6 @@ export async function pollInbound(
   const messages = [...byId.values()].sort(
     (a, b) => (toMs(a.sentAt) ?? 0) - (toMs(b.sentAt) ?? 0) || a.externalId.localeCompare(b.externalId),
   );
-  const oldState = (): PollState => ({ ...state, ...(state.seenAtSince && { seenAtSince: [...state.seenAtSince] }) });
   if (truncated) return { messages, nextState: oldState(), truncated };
 
   let newestMs: number | undefined;

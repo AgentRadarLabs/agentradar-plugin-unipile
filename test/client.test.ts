@@ -80,6 +80,43 @@ describe("UnipileClient", () => {
     expect(JSON.parse(init!.body as string)).toEqual({ text: "hello" });
   });
 
+  it("lists the inboxes of an account", async () => {
+    const f = mockFetch(200, { object: "Inboxes", data: [{ object: "Inbox", id: "PENDING", description: "Message requests", disabled: false }] });
+    const r = await clientWith(f).listInboxes("acc/1");
+    expect(r.data[0]!.id).toBe("PENDING");
+    const [url, init] = f.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.unipile.com/v2/acc%2F1/inboxes");
+    expect(init!.method).toBe("GET");
+  });
+
+  it("lists the chats of one inbox (path-encoded ids, cursor paging)", async () => {
+    const f = mockFetch(200, { object: "Chats", data: [{ id: "c1" }], next_cursor: "next" });
+    const r = await clientWith(f).listInboxChats("acc_1", "PEN/DING", { limit: 5, cursor: "cur" });
+    expect(r.next_cursor).toBe("next");
+    expect(String(f.mock.calls[0]![0])).toBe("https://api.unipile.com/v2/acc_1/inboxes/PEN%2FDING/chats?limit=5&cursor=cur");
+    expect(f.mock.calls[0]![1]!.method).toBe("GET");
+  });
+
+  it("starts a chat with a JSON body of text and users_ids", async () => {
+    const f = mockFetch(200, { object: "ChatStarted", chat_id: "c9", message_id: "m9" });
+    const r = await clientWith(f).startChat("acc_1", "user_9", "hello");
+    expect(r).toEqual({ object: "ChatStarted", chat_id: "c9", message_id: "m9" });
+    const [url, init] = f.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.unipile.com/v2/acc_1/chats/send");
+    expect(init!.method).toBe("POST");
+    expect(JSON.parse(init!.body as string)).toEqual({ text: "hello", users_ids: "user_9" });
+  });
+
+  it("deletes a message and accepts the empty 204 answer", async () => {
+    const f = vi.fn(async (_u: URL | string, _i?: RequestInit) => new Response(null, { status: 204 }));
+    const c = new UnipileClient({ apiKey: KEY, fetch: f as unknown as typeof fetch });
+    await expect(c.deleteMessage("acc_1", "a/b", "m 1")).resolves.toBeUndefined();
+    const [url, init] = f.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.unipile.com/v2/acc_1/chats/a%2Fb/messages/m%201");
+    expect(init!.method).toBe("DELETE");
+    expect(init!.body).toBeUndefined();
+  });
+
   it("throws UnipileError with status on HTTP errors", async () => {
     const f = mockFetch(401, { object: "Error", title: "Unauthorized", type: "errors/invalid_credentials", status: 401 });
     await expect(clientWith(f).listAccounts()).rejects.toMatchObject({ name: "UnipileError", status: 401 });
@@ -161,6 +198,25 @@ describe("retry on 429/503", () => {
     const b = setup([res(429), res(200)], { maxRetries: 0 });
     await expect(b.client.listAccounts()).rejects.toMatchObject({ status: 429 });
     expect(b.f).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries the inbox GETs after 429", async () => {
+    const { f, client } = setup([res(429, { "retry-after": "1" }), res(200)]);
+    await expect(client.listInboxes("acc_1")).resolves.toBeDefined();
+    expect(f).toHaveBeenCalledTimes(2);
+    const second = setup([res(503, { "retry-after": "1" }), res(200)]);
+    await expect(second.client.listInboxChats("acc_1", "INBOX")).resolves.toBeDefined();
+    expect(second.f).toHaveBeenCalledTimes(2);
+  });
+
+  it("never retries startChat or deleteMessage", async () => {
+    const a = setup([res(429, { "retry-after": "1" }), res(200)]);
+    await expect(a.client.startChat("acc_1", "u", "hi")).rejects.toMatchObject({ status: 429 });
+    expect(a.f).toHaveBeenCalledTimes(1);
+    const b = setup([res(503, { "retry-after": "1" }), res(200)]);
+    await expect(b.client.deleteMessage("acc_1", "c", "m")).rejects.toMatchObject({ status: 503 });
+    expect(b.f).toHaveBeenCalledTimes(1);
+    expect(b.sleep).not.toHaveBeenCalled();
   });
 
   it("never retries the POST send", async () => {

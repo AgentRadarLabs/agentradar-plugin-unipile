@@ -16,6 +16,11 @@ export interface InboundMessage {
   attachmentsCount: number;
   /** ISO 8601 timestamp. */
   sentAt: string;
+  /**
+   * True when the message comes from the PENDING inbox ("Message requests": a first DM from someone new).
+   * Replying works without accepting the request. Absent otherwise.
+   */
+  isRequest?: boolean;
 }
 
 export interface OutboundMessage {
@@ -42,12 +47,19 @@ export interface PollState {
 }
 
 export interface PollOptions {
-  /** Max chats examined per poll (default 20). */
+  /** Max chats examined per poll and per inbox (default 20). */
   maxChats?: number;
   /** Max pages fetched per list call, for chats and for each chat's messages (default 3). */
   maxPages?: number;
   /** Page size for list calls (default 50). */
   pageSize?: number;
+  /**
+   * ISO timestamp to read history from on the very first poll (state.since undefined). Without it the first
+   * poll reads nothing and starts from now. Ignored once state.since is set.
+   */
+  backfillSince?: string;
+  /** Injectable clock, for tests (default: new Date()). */
+  now?: () => Date;
 }
 
 export interface PollResult {
