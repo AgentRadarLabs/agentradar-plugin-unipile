@@ -1,12 +1,12 @@
 /**
  * Live smoke test. Needs UNIPILE_API_KEY and UNIPILE_DSN.
- * Prints only counts, account type and ids/timestamps — no message text, no names.
+ * The repo is public and CI logs are world-readable: print only counts and statuses,
+ * never ids, hosts, message text or names.
  */
 import { UnipileClient, UnipileError, configFromEnv } from "../src/unipile/client.js";
 
 async function main(): Promise<void> {
   const client = new UnipileClient(configFromEnv());
-  console.log(`host: ${client.host}`);
 
   const accounts = await client.listAccounts();
   console.log(`accounts: ${accounts.items.length}`);
@@ -16,20 +16,15 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  console.log(`instagram account: id=${ig.id} type=${ig.type} status=${ig.sources?.map((s) => s.status).join(",") ?? "?"}`);
+  console.log(`instagram account: found, status=${ig.sources?.map((s) => s.status).join(",") ?? "?"}`);
 
   const chats = await client.listChats(ig.id, { limit: 5 });
   console.log(`chats: ${chats.items.length}`);
-  for (const c of chats.items) {
-    console.log(`  chat id=${c.id} timestamp=${c.timestamp ?? "null"} unread=${c.unread_count}`);
-  }
   const first = chats.items[0];
   if (!first) return;
   const msgs = await client.listMessages(first.id, { limit: 5 });
   console.log(`messages in first chat: ${msgs.items.length}`);
-  for (const m of msgs.items) {
-    console.log(`  message id=${m.id} timestamp=${m.timestamp} is_sender=${m.is_sender}`);
-  }
+  console.log(`  of which sent by us: ${msgs.items.filter((m) => m.is_sender).length}`);
 }
 
 main().catch((err: unknown) => {
