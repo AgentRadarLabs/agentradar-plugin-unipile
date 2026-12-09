@@ -5,3 +5,4 @@ dist
 .progress.md
 *.tgz
 coverage
+core.*

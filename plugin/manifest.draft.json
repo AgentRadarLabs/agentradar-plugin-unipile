@@ -8,10 +8,9 @@
   "entry": "dist/index.js",
   "runtime": "node20",
   "inbox": { "channels": ["instagram"] },
-  "outboundHosts": ["<UNIPILE_DSN host:port, e.g. api1.unipile.com:13111 — fill in once known>"],
+  "outboundHosts": ["api.unipile.com"],
   "keys": [
-    { "name": "UNIPILE_API_KEY", "scope": "plugin-saved", "secret": true },
-    { "name": "UNIPILE_DSN", "scope": "plugin-saved", "secret": false }
+    { "name": "UNIPILE_API_KEY", "scope": "plugin-saved", "secret": true }
   ],
   "price": 0,
   "permissions": ["inbox"]

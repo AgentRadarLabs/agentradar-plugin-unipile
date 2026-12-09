@@ -1,5 +1,5 @@
 /**
- * Live smoke test. Needs UNIPILE_API_KEY and UNIPILE_DSN.
+ * Live smoke test (read-only GETs). Needs UNIPILE_API_KEY; talks to https://api.unipile.com/v2/.
  * The repo is public and CI logs are world-readable: print only counts and statuses,
  * never ids, hosts, message text or names.
  */
@@ -11,25 +11,29 @@ async function main(): Promise<void> {
   const client = new UnipileClient(configFromEnv());
 
   step = "list accounts";
-  const accounts = await client.listAccounts();
-  console.log(`accounts: ${accounts.items.length}`);
-  const ig = accounts.items.find((a) => a.type === "INSTAGRAM");
+  const igAccounts = await client.listAccounts({ provider: "instagram", limit: 100 });
+  console.log(`instagram accounts: ${igAccounts.data.length}`);
+  const ig = igAccounts.data[0];
   if (!ig) {
-    console.log(`no INSTAGRAM account (types: ${accounts.items.map((a) => a.type).join(",") || "none"})`);
+    const all = await client.listAccounts({ limit: 100 });
+    const counts = new Map<string, number>();
+    for (const a of all.data) counts.set(a.provider, (counts.get(a.provider) ?? 0) + 1);
+    const summary = [...counts].map(([p, n]) => `${p}=${n}`).join(",") || "none";
+    console.log(`no instagram account (accounts by provider: ${summary}${all.has_more ? ", more pages" : ""})`);
     process.exitCode = 2;
     return;
   }
-  console.log(`instagram account: found, status=${ig.sources?.map((s) => s.status).join(",") ?? "?"}`);
+  console.log(`instagram account: found, status=${ig.status}`);
 
   step = "list chats";
   const chats = await client.listChats(ig.id, { limit: 5 });
-  console.log(`chats: ${chats.items.length}`);
-  const first = chats.items[0];
+  console.log(`chats: ${chats.data.length}`);
+  const first = chats.data[0];
   if (!first) return;
   step = "list messages";
-  const msgs = await client.listMessages(first.id, { limit: 5 });
-  console.log(`messages in first chat: ${msgs.items.length}`);
-  console.log(`  of which sent by us: ${msgs.items.filter((m) => m.is_sender).length}`);
+  const msgs = await client.listMessages(ig.id, first.id, { limit: 5 });
+  console.log(`messages in first chat: ${msgs.data.length}`);
+  console.log(`  of which sent by us: ${msgs.data.filter((m) => m.is_sender).length}`);
 }
 
 main().catch((err: unknown) => {
