@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  # Optional live check: only runs when the secret exists (never on fork PRs, which get no secrets).
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      UNIPILE_API_KEY: ${{ secrets.UNIPILE_API_KEY }}
+    steps:
+      - name: Check secrets
+        id: gate
+        run: |
+          if [ -n "$UNIPILE_API_KEY" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "Smoke skipped: secrets not configured"; fi
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - if: steps.gate.outputs.run == 'true'
+        run: npm ci
+      - if: steps.gate.outputs.run == 'true'
+        run: npm run smoke
