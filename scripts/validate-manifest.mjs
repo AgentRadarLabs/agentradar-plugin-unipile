@@ -1,4 +1,4 @@
-// Checks plugin/manifest.json with the toolkit's own validator. The toolkit is found through AR_SDK_DIR only.
+// Checks manifest.json with the toolkit's own validator. The toolkit is found through AR_SDK_DIR only.
 import { build } from "esbuild";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +28,7 @@ export const check = (value) => validateCommunityManifest(value);`,
   });
   const { check } = await import(pathToFileURL(outfile).href);
   const { readFileSync } = await import("node:fs");
-  const result = check(JSON.parse(readFileSync(resolve("plugin/manifest.json"), "utf8")));
+  const result = check(JSON.parse(readFileSync(resolve("manifest.json"), "utf8")));
   if (result.ok) {
     console.log("manifest ok");
   } else {

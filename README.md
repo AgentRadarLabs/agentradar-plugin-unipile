@@ -2,14 +2,16 @@
 
 A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox to [Unipile](https://developer.unipile.com/). Instagram first, LinkedIn later. Built only with public docs and the public plugin SDK.
 
-> Status: early. `plugin/manifest.draft.json` is a **draft** until the AgentRadar plugin SDK / manifest schema lands.
+> Status: 0.1.0-rc.1, a review build for AgentRadar staging. Messages arrive by Unipile push (`message.new`); see CHANGELOG.md.
 
 ## What's here
 
 - `src/unipile/client.ts` — small typed Unipile v2 client (built-in `fetch`, no runtime deps) for the fixed base URL `https://api.unipile.com/v2/`: list accounts, list chats, list/send messages. `outboundHosts()` returns the host list to declare in the manifest.
 - `src/channel/` — Instagram channel layer, independent of the (unpublished) plugin SDK; see "Channel layer" below.
 - `scripts/smoke.ts` — live check against your Unipile account; prints only counts and statuses (no ids, hosts, message text or names: CI logs are public).
-- `plugin/manifest.draft.json` — placeholder manifest.
+- `manifest.json` — the plugin manifest (repo root: the reviewed manifest is the one the code imports).
+- `index.mjs` → `src/plugin/entry.ts` — the plugin entry built by AgentRadar's builder; `src/plugin/adapter.ts` and `src/plugin/endpoint.ts` hold the push and outbox logic.
+- `types/plugin-sdk.d.ts` — types-only stub of `@agentradar/plugin-sdk`, so CI can typecheck the entry.
 
 ## Channel layer
 

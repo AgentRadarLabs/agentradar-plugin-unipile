@@ -33,7 +33,7 @@ async function main() {
     nodePaths: [resolve("node_modules")],
     logLevel: "warning",
   });
-  copyFileSync(resolve("plugin/manifest.json"), resolve(out, "manifest.json"));
+  copyFileSync(resolve("manifest.json"), resolve(out, "manifest.json"));
 
   const code = readFileSync(resolve(out, "index.mjs"), "utf8");
   const bad = forbiddenImports(code);

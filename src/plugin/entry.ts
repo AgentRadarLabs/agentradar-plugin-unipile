@@ -5,7 +5,7 @@
  */
 import { defineCommunityPlugin, runLambda } from "@agentradar/plugin-sdk";
 import type { EndpointContext, OutboxContext, PluginDelivery } from "@agentradar/plugin-sdk";
-import manifest from "../../plugin/manifest.json" with { type: "json" };
+import manifest from "../../manifest.json" with { type: "json" };
 import { clientFetch, handleHostDelivery, keyOrUndefined, runOutbox } from "./adapter.js";
 import type { HostAccounts } from "./adapter.js";
 import { UnipileClient } from "../unipile/client.js";
