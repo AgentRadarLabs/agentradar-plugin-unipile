@@ -23,7 +23,7 @@ jobs:
       - name: Pack dist
         run: |
           mkdir -p release/package
-          cp -r dist plugin package.json release/package/
+          cp -r dist manifest.json index.mjs package.json release/package/
           tar -czf "agentradar-plugin-unipile-${GITHUB_REF_NAME}.tar.gz" -C release package
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
