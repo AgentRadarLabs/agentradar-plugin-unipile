@@ -1,5 +1,5 @@
 {
-  "_draft": "DRAFT / PLACEHOLDER. Not a valid AgentRadar manifest: replace once the AgentRadar plugin SDK and manifest schema are published. Field names below are guesses.",
+  "_draft": "DRAFT / PLACEHOLDER. Not a valid AgentRadar manifest yet: field names follow the toolkit as described on AGE-6908 (endpoint auth shape not final).",
   "id": "unipile-instagram",
   "name": "Unipile Instagram",
   "version": "0.1.0",
@@ -7,11 +7,39 @@
   "release": "https://github.com/AgentRadarLabs/agentradar-plugin-unipile/releases",
   "entry": "dist/index.js",
   "runtime": "node20",
-  "inbox": { "channels": ["instagram"] },
-  "outboundHosts": ["api.unipile.com"],
+  "inbox": {
+    "channels": [
+      "instagram"
+    ]
+  },
+  "outboundHosts": [
+    "api.unipile.com"
+  ],
   "keys": [
-    { "name": "UNIPILE_API_KEY", "scope": "plugin-saved", "secret": true }
+    {
+      "name": "UNIPILE_API_KEY",
+      "scope": "plugin-saved",
+      "secret": true
+    },
+    {
+      "name": "UNIPILE_WEBHOOK_SECRET",
+      "scope": "plugin-saved",
+      "secret": true
+    }
   ],
   "price": 0,
-  "permissions": ["inbox"]
+  "permissions": [
+    "inbox"
+  ],
+  "endpoints": [
+    {
+      "name": "events",
+      "auth": {
+        "scheme": "hmac",
+        "header": "unipile-signature",
+        "version": "v0",
+        "secret": "UNIPILE_WEBHOOK_SECRET"
+      }
+    }
+  ]
 }
