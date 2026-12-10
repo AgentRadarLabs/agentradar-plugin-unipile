@@ -1,5 +1,5 @@
 {
-  "_draft": "DRAFT / PLACEHOLDER. Not a valid AgentRadar manifest yet: field names follow the toolkit as described on AGE-6908 (endpoint auth shape not final).",
+  "_draft": "DRAFT. Endpoint and connect shapes follow Mercury and Jupiter on AGE-6908 (toolkit not merged yet); other field names are still guesses.",
   "id": "unipile-instagram",
   "name": "Unipile Instagram",
   "version": "0.1.0",
@@ -15,18 +15,6 @@
   "outboundHosts": [
     "api.unipile.com"
   ],
-  "keys": [
-    {
-      "name": "UNIPILE_API_KEY",
-      "scope": "plugin-saved",
-      "secret": true
-    },
-    {
-      "name": "UNIPILE_WEBHOOK_SECRET",
-      "scope": "plugin-saved",
-      "secret": true
-    }
-  ],
   "price": 0,
   "permissions": [
     "inbox"
@@ -38,8 +26,23 @@
         "scheme": "hmac",
         "header": "unipile-signature",
         "version": "v0",
-        "secret": "UNIPILE_WEBHOOK_SECRET"
+        "secret": "webhook_secret"
       }
     }
-  ]
+  ],
+  "connect": {
+    "kind": "api_key",
+    "fields": [
+      {
+        "name": "api_key",
+        "label": "Unipile API key",
+        "secret": true
+      },
+      {
+        "name": "webhook_secret",
+        "label": "Unipile webhook endpoint secret",
+        "secret": true
+      }
+    ]
+  }
 }
