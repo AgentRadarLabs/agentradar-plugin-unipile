@@ -29,3 +29,5 @@ jobs:
         with:
           files: agentradar-plugin-unipile-*.tar.gz
           generate_release_notes: true
+          # vX.Y.Z-rc.N tags are review builds for staging: mark them pre-release so they are never listed.
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}

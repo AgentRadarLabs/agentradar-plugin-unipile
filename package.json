@@ -1,13 +1,18 @@
 {
   "name": "agentradar-plugin-unipile",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "description": "AgentRadar plugin: Unipile-powered messaging inbox (Instagram first)",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "files": ["dist", "plugin"],
+  "files": [
+    "dist",
+    "plugin"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

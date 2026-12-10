@@ -1,15 +1,32 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0-rc.1 (pre-release, staging review only)
 
-First release: the Instagram channel layer on Unipile API v2. Not yet wired to the AgentRadar plugin SDK
-(that lands in a later release, once the SDK is published).
+First build of the Instagram plugin on Unipile API v2, wired to the AgentRadar community toolkit. Not listed in
+the catalogue: 0.1.0 follows once a pushed DM has reached the plugin on staging.
 
-### Plugin entry (feat/sdk-entry)
-- `src/plugin/entry.ts` wires the channel layer to the AgentRadar community toolkit; `src/plugin/adapter.ts` holds the
-  testable logic and does not import the toolkit. `plugin/manifest.json` is the real manifest.
-- Build it with `AR_SDK_DIR=<folder with the toolkit's index.ts> npm run bundle:plugin` (also `validate:manifest` and
-  `typecheck:plugin`). The toolkit is never vendored or referenced by path in this repo.
+### Push (how messages arrive)
+- Unipile pushes `message.new` to the plugin's `events` endpoint. AgentRadar checks Unipile's `unipile-signature`
+  (HMAC-SHA256 over `t.body`, 5-minute window) before the plugin runs; the plugin checks it again with the
+  account's own webhook secret when one is set.
+- Only incoming Instagram messages are handed to the inbox (our own sends, events, hidden and deleted messages are
+  skipped), each under the AgentRadar channel of the account it belongs to. Messages for accounts not added to the
+  install are skipped with a warning.
+- Replies from the outbox are sent as text with each account's own Unipile key; a reply whose account or key is
+  missing is marked failed, not retried forever.
+
+### Setup (per Instagram account, in the add-account step)
+- `account_id`: the Unipile account id. `api_key`: the Unipile API key. `webhook_secret`: the secret Unipile shows
+  once when you create the webhook (Unipile dashboard, event "new message", the plugin's endpoint address).
+
+### Build
+- `src/plugin/entry.ts` is the only file that imports the toolkit (`@agentradar/plugin-sdk`); `types/plugin-sdk.d.ts`
+  is a types-only stub so CI can typecheck it. AgentRadar's builder supplies the toolkit itself.
+- Local build: `AR_SDK_DIR=<folder with the toolkit's index.ts> npm run bundle:plugin` (also `validate:manifest`,
+  `typecheck:plugin`).
+
+### Polling (library only, not used by the plugin yet)
+The poll code below stays in the package for a later catch-up read; the toolkit has no scheduled run yet.
 
 ### What it does
 - Reads Instagram DMs from every inbox Unipile exposes: the primary inbox, message requests and partnership
