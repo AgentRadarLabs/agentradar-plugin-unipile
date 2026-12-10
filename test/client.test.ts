@@ -80,6 +80,19 @@ describe("UnipileClient", () => {
     expect(JSON.parse(init!.body as string)).toEqual({ text: "hello" });
   });
 
+  it("asks for uncached copies of the lists a poll reads, and only those", async () => {
+    const f = mockFetch(200, { data: [], next_cursor: null });
+    const c = clientWith(f);
+    await c.listChats("acc_1");
+    await c.listInboxes("acc_1");
+    await c.listInboxChats("acc_1", "PENDING");
+    await c.listMessages("acc_1", "c1");
+    await c.listAccounts();
+    await c.sendMessage("acc_1", "c1", "hi");
+    const cc = f.mock.calls.map(([, init]) => (init!.headers as Record<string, string>)["Cache-Control"]);
+    expect(cc).toEqual(["no-cache", "no-cache", "no-cache", "no-cache", undefined, undefined]);
+  });
+
   it("lists the inboxes of an account", async () => {
     const f = mockFetch(200, { object: "Inboxes", data: [{ object: "Inbox", id: "PENDING", description: "Message requests", disabled: false }] });
     const r = await clientWith(f).listInboxes("acc/1");

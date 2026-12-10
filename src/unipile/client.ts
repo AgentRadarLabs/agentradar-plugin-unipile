@@ -215,17 +215,18 @@ export class UnipileClient {
     return this.request("GET", "/accounts", { query: { ...opts } });
   }
 
-  /** GET /v2/{account_id}/chats */
+  /** GET /v2/{account_id}/chats (uncached, like the other lists a poll reads). */
   listChats(accountId: string, opts: ListChatsOptions = {}): Promise<UnipileList<UnipileChat>> {
     const { isUnread, isArchived, ...rest } = opts;
     return this.request("GET", `/${encodeURIComponent(accountId)}/chats`, {
       query: { is_unread: isUnread, is_archived: isArchived, ...rest },
+      fresh: true,
     });
   }
 
   /** GET /v2/{account_id}/inboxes */
   listInboxes(accountId: string): Promise<UnipileList<UnipileInbox>> {
-    return this.request("GET", `/${encodeURIComponent(accountId)}/inboxes`);
+    return this.request("GET", `/${encodeURIComponent(accountId)}/inboxes`, { fresh: true });
   }
 
   /** GET /v2/{account_id}/inboxes/{inbox_id}/chats (same Chat shape and cursor paging as listChats). */
@@ -233,7 +234,7 @@ export class UnipileClient {
     return this.request(
       "GET",
       `/${encodeURIComponent(accountId)}/inboxes/${encodeURIComponent(inboxId)}/chats`,
-      { query: { ...opts } },
+      { query: { ...opts }, fresh: true },
     );
   }
 
@@ -246,7 +247,7 @@ export class UnipileClient {
     return this.request(
       "GET",
       `/${encodeURIComponent(accountId)}/chats/${encodeURIComponent(chatId)}/messages`,
-      { query: { ...opts } },
+      { query: { ...opts }, fresh: true },
     );
   }
 
@@ -277,13 +278,16 @@ export class UnipileClient {
   private async request<T>(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    opts: { query?: Record<string, string | number | boolean | undefined>; body?: unknown } = {},
+    opts: { query?: Record<string, string | number | boolean | undefined>; body?: unknown; fresh?: boolean } = {},
   ): Promise<T> {
     const url = new URL(this.base + path);
     for (const [k, v] of Object.entries(opts.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
     const headers: Record<string, string> = { "X-API-KEY": this.apiKey, Accept: "application/json" };
+    // Unipile caches GETs for up to an hour, and live a new message request did not show in a cached chat list:
+    // the lists a poll depends on ask for a fresh copy.
+    if (opts.fresh) headers["Cache-Control"] = "no-cache";
     const init: RequestInit = { method, headers };
     if (opts.body !== undefined) {
       headers["Content-Type"] = "application/json";
