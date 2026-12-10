@@ -18,7 +18,7 @@ export interface InboundMessage {
   sentAt: string;
   /**
    * True when the message comes from the PENDING inbox ("Message requests": a first DM from someone new).
-   * Replying works without accepting the request. Absent otherwise.
+   * Reading never accepts it; replying does, as in the Instagram app. Absent otherwise.
    */
   isRequest?: boolean;
 }
