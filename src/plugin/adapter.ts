@@ -106,6 +106,20 @@ export interface HostAccounts {
   key(channelId: string, key: string): Promise<string | undefined>;
 }
 
+/**
+ * Run one stored-key lookup and turn "no value set" into undefined. The host answers 404 for a field the account
+ * has no value for; that is told apart structurally (an error carrying `status === 404`), so no toolkit class is
+ * needed here. Every other failure (403 not yours or undeclared, 502 unreadable, a network error) is rethrown.
+ */
+export async function keyOrUndefined(get: () => Promise<string>): Promise<string | undefined> {
+  try {
+    return await get();
+  } catch (err) {
+    if (typeof err === "object" && err !== null && (err as { status?: unknown }).status === 404) return undefined;
+    throw err;
+  }
+}
+
 export interface EndpointWiring {
   ingest(input: HostIngestInput): Promise<HostIngestResult>;
   accounts: HostAccounts;

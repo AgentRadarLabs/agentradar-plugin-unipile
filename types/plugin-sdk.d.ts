@@ -58,12 +58,12 @@ declare module "@agentradar/plugin-sdk" {
     fetch(url: string, init?: RequestInit): Promise<Response>;
   };
 
-  /** Upcoming toolkit addition: the install's accounts (non-secret connect fields only). */
+  /** The install's accounts (non-secret connect fields only). */
   export type PluginAccounts = {
     list(): Promise<Array<{ channelId: string; fields: Record<string, string> }>>;
   };
 
-  /** Upcoming toolkit addition: one stored secret field of one account. */
+  /** One stored secret field of one account. Rejects with an error carrying a numeric `status` (404: no value set). */
   export type PluginSecrets = {
     get(key: string, opts: { account: string }): Promise<string>;
   };
@@ -79,13 +79,13 @@ declare module "@agentradar/plugin-sdk" {
 
   export type EndpointContext = PluginContext & {
     readonly delivery: { readonly id: string };
-    readonly accounts?: PluginAccounts;
-    readonly secrets?: PluginSecrets;
+    readonly accounts: PluginAccounts;
+    readonly secrets: PluginSecrets;
   };
 
   export type OutboxContext = PluginContext & {
-    readonly accounts?: PluginAccounts;
-    readonly secrets?: PluginSecrets;
+    readonly accounts: PluginAccounts;
+    readonly secrets: PluginSecrets;
   };
 
   export type EndpointHandler = (delivery: PluginDelivery, ctx: EndpointContext) => void | Promise<void>;

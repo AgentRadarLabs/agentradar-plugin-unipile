@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   clientFetch,
   handleHostDelivery,
+  keyOrUndefined,
   runOutbox,
   toEndpointDelivery,
   toIngestInput,
@@ -82,7 +83,56 @@ function fakeAccounts(accounts: HostAccount[], keys: Record<string, Record<strin
 
 const ACC: HostAccount = { channelId: "ch_1", fields: { account_id: "acc_1" } };
 
+/** An error the way the toolkit's bridge failures look: a message and a numeric status. */
+function statusError(status: number): Error & { status: number } {
+  return Object.assign(new Error(`bridge ${status}`), { status });
+}
+
+describe("keyOrUndefined", () => {
+  it("passes the value through", async () => {
+    expect(await keyOrUndefined(async () => "KEY")).toBe("KEY");
+    expect(await keyOrUndefined(async () => "")).toBe("");
+  });
+  it("turns a 404 (no value set) into undefined", async () => {
+    expect(await keyOrUndefined(async () => { throw statusError(404); })).toBeUndefined();
+  });
+  it("rethrows 403, 502, other statuses and errors without a status", async () => {
+    for (const status of [403, 502, 500, 0]) {
+      await expect(keyOrUndefined(async () => { throw statusError(status); })).rejects.toMatchObject({ status });
+    }
+    await expect(keyOrUndefined(async () => { throw new Error("network down"); })).rejects.toThrow("network down");
+    await expect(keyOrUndefined(async () => { throw "404"; })).rejects.toBe("404");
+    await expect(keyOrUndefined(async () => { throw null; })).rejects.toBeNull();
+  });
+});
+
 describe("handleHostDelivery", () => {
+  it("ingests without the second check when the account has no webhook_secret (host answers 404)", async () => {
+    const ingest = vi.fn(async (_: HostIngestInput) => ({ ok: true as const, duplicate: false }));
+    const get = vi.fn(async (_channelId: string, _k: string): Promise<string> => { throw statusError(404); });
+    const host: HostAccounts = {
+      list: async () => [ACC],
+      key: (channelId, k) => keyOrUndefined(() => get(channelId, k)),
+    };
+    // Unsigned, and signed with a made-up secret: neither is checked, because there is no secret to check against.
+    const text = body();
+    for (const headers of [{}, { "unipile-signature": sign(text, "made_up") }]) {
+      await expect(handleHostDelivery(delivery(text, headers), { ingest, accounts: host, now: NOW })).resolves.toEqual({ status: "ingested", count: 1 });
+    }
+    expect(get).toHaveBeenCalledWith("ch_1", "webhook_secret");
+    expect(ingest).toHaveBeenCalledTimes(2);
+  });
+
+  it("still fails the delivery when reading the secret fails for another reason (502)", async () => {
+    const ingest = vi.fn(async () => ({ ok: true as const }));
+    const host: HostAccounts = {
+      list: async () => [ACC],
+      key: (_c, _k) => keyOrUndefined(async () => { throw statusError(502); }),
+    };
+    await expect(handleHostDelivery(delivery(body()), { ingest, accounts: host, now: NOW })).rejects.toMatchObject({ status: 502 });
+    expect(ingest).not.toHaveBeenCalled();
+  });
+
   it("ingests a message.new under the host account's channel id, not the Unipile id", async () => {
     const ingest = vi.fn(async (_: HostIngestInput) => ({ ok: true as const, duplicate: false }));
     const { host } = fakeAccounts([{ channelId: "ch_0", fields: { account_id: "acc_0" } }, ACC]);

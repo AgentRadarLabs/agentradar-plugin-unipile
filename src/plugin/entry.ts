@@ -6,29 +6,19 @@
 import { defineCommunityPlugin, runLambda } from "@agentradar/plugin-sdk";
 import type { EndpointContext, OutboxContext, PluginDelivery } from "@agentradar/plugin-sdk";
 import manifest from "../../plugin/manifest.json" with { type: "json" };
-import { clientFetch, handleHostDelivery, runOutbox } from "./adapter.js";
-import type { HostAccount, HostAccounts } from "./adapter.js";
+import { clientFetch, handleHostDelivery, keyOrUndefined, runOutbox } from "./adapter.js";
+import type { HostAccounts } from "./adapter.js";
 import { UnipileClient } from "../unipile/client.js";
 
-/** The two calls of the accounts bridge, declared here so this file typechecks with or without them in the toolkit. */
-interface AccountsBridge {
-  list(): Promise<HostAccount[]>;
-}
-interface SecretsBridge {
-  get(key: string, opts: { account: string }): Promise<string>;
-}
-
 /**
- * SEAM: the install's accounts and their keys. The platform's accounts bridge (`ctx.accounts.list()` and
- * `ctx.secrets.get(key, { account })`) is being added to the toolkit: when the context has both, they are mapped
- * onto HostAccounts here; until then this refuses. Errors from `secrets.get` are not interpreted: they propagate.
+ * The install's accounts and their keys, straight from the toolkit's `ctx.accounts` and `ctx.secrets`. A field the
+ * account has no value for (the host answers 404) reads as undefined; any other error propagates.
  */
 function hostAccounts(ctx: EndpointContext | OutboxContext): HostAccounts {
-  const { accounts, secrets } = ctx as { accounts?: AccountsBridge; secrets?: SecretsBridge };
-  if (!accounts || !secrets) throw new Error("accounts bridge not available yet");
+  const { accounts, secrets } = ctx;
   return {
     list: async () => accounts.list(),
-    key: async (channelId, key) => secrets.get(key, { account: channelId }),
+    key: (channelId, key) => keyOrUndefined(() => secrets.get(key, { account: channelId })),
   };
 }
 
