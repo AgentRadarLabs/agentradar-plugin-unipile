@@ -1,4 +1,4 @@
-// Bundles src/plugin/entry.ts into dist-plugin/index.mjs (+ manifest.json) the way the AgentRadar builder will:
+// Bundles index.mjs (which re-exports src/plugin/entry.ts) into dist-plugin/index.mjs (+ manifest.json) the way the AgentRadar builder will:
 // one ESM file, node22, no node_modules at runtime. The toolkit is found through AR_SDK_DIR only.
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -23,7 +23,7 @@ async function main() {
   const out = resolve("dist-plugin");
   mkdirSync(out, { recursive: true });
   await build({
-    entryPoints: [resolve("src/plugin/entry.ts")],
+    entryPoints: [resolve("index.mjs")],
     outfile: resolve(out, "index.mjs"),
     bundle: true,
     format: "esm",

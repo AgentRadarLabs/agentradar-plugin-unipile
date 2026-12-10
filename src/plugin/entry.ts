@@ -45,3 +45,4 @@ export const plugin = defineCommunityPlugin({
 });
 
 export const handler = runLambda(plugin);
+export default handler;
