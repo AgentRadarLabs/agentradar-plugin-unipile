@@ -25,13 +25,19 @@ export interface DeliveryDeps {
   ingest(messages: InboundMessage[], meta: { deliveryId: string; eventId: string }): Promise<void>;
   /** Unipile webhook secret. When empty or absent the signature check is skipped (the dispatcher authenticated the call). */
   signingSecret?: string;
+  /**
+   * Looks up the Unipile account named in the (still unverified) envelope. Null means the account is not one this
+   * install knows: the delivery is ignored. Otherwise its own `signingSecret` (when present and non-empty) is the
+   * one the signature is checked with, replacing `signingSecret` above. Called before anything is trusted.
+   */
+  resolveAccount?: (unipileAccountId: string) => Promise<{ signingSecret?: string | undefined } | null>;
   /** Clock override for the signature tolerance check. */
   now?: () => Date;
 }
 
 export type DeliveryOutcome =
   | { status: "ingested"; count: number }
-  | { status: "ignored"; reason: "not-post" | "event-type" | "own-or-dropped" | "not-instagram" };
+  | { status: "ignored"; reason: "not-post" | "event-type" | "own-or-dropped" | "not-instagram" | "unknown-account" };
 
 /**
  * Handle one pushed delivery. Resolves with the outcome; THROWS when the delivery should fail (bad signature,
@@ -45,18 +51,21 @@ export async function handleUnipileDelivery(
 
   const bytes = Buffer.from(delivery.body, "base64");
 
-  if (typeof deps.signingSecret === "string" && deps.signingSecret !== "") {
-    const result = verifyUnipileSignature(
-      bytes,
-      delivery.headers["unipile-signature"],
-      deps.signingSecret,
-      deps.now ? { now: deps.now } : {},
-    );
-    if (!result.ok) throw new Error(`unipile signature check failed: ${result.reason}`);
-  }
-
+  // The envelope is parsed first only to learn which account it names (that picks the secret); nothing in it is
+  // acted on until the signature has been checked.
   const event = parseUnipileEvent(bytes.toString("utf8"));
   if (event === null) throw new Error("not a Unipile event");
+
+  let secret = deps.signingSecret;
+  if (deps.resolveAccount) {
+    const account = await deps.resolveAccount(event.accountId);
+    if (account === null) return { status: "ignored", reason: "unknown-account" };
+    secret = account.signingSecret;
+  }
+  if (typeof secret === "string" && secret !== "") {
+    const result = verifyUnipileSignature(bytes, delivery.headers["unipile-signature"], secret, deps.now ? { now: deps.now } : {});
+    if (!result.ok) throw new Error(`unipile signature check failed: ${result.reason}`);
+  }
 
   if (event.type !== "message.new") return { status: "ignored", reason: "event-type" };
   if (event.accountProvider !== undefined && event.accountProvider.toLowerCase() !== "instagram") {

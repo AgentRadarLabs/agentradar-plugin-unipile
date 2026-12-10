@@ -67,11 +67,11 @@ export function toEndpointDelivery(d: HostDelivery) {
 }
 
 /**
- * An inbound message as the host inbox takes it. The channel id is the Unipile account id (so a reply can find
- * its account again), the thread key is the Unipile chat id, and the delivery id is the Unipile message id (a
- * retry of the same event is stored once).
+ * An inbound message as the host inbox takes it. The channel id is the host's id for the account (it defaults to
+ * the Unipile account id, for callers without a host account), the thread key is the Unipile chat id, and the
+ * delivery id is the Unipile message id (a retry of the same event is stored once).
  */
-export function toIngestInput(m: InboundMessage): HostIngestInput {
+export function toIngestInput(m: InboundMessage, channelId: string = m.accountId): HostIngestInput {
   const text =
     m.text !== undefined && m.text !== ""
       ? m.text
@@ -79,7 +79,7 @@ export function toIngestInput(m: InboundMessage): HostIngestInput {
         ? `[${m.attachmentsCount} attachment${m.attachmentsCount === 1 ? "" : "s"}]`
         : "";
   const input: HostIngestInput = {
-    channelId: m.accountId,
+    channelId,
     deliveryId: m.externalId,
     text,
     from: m.senderId,
@@ -90,21 +90,59 @@ export function toIngestInput(m: InboundMessage): HostIngestInput {
   return input;
 }
 
+/** One account of this install, as the host lists it. `fields` holds only the non-secret connect fields. */
+export interface HostAccount {
+  channelId: string;
+  fields: Record<string, string>;
+}
+
+/**
+ * The install's accounts and their stored keys. `list` is the host's `accounts.list()`; `key` is its
+ * `secrets.get(key, { account: channelId })` (one declared field of one account; undefined when not set).
+ * `fields.account_id` is the Unipile account id.
+ */
+export interface HostAccounts {
+  list(): Promise<HostAccount[]>;
+  key(channelId: string, key: string): Promise<string | undefined>;
+}
+
 export interface EndpointWiring {
   ingest(input: HostIngestInput): Promise<HostIngestResult>;
+  accounts: HostAccounts;
   warn?(message: string): Promise<void>;
-  signingSecret?: string | undefined;
   now?: () => Date;
 }
 
-/** Run one pushed delivery through the plugin's handler and into the host inbox. Throws when the delivery should fail. */
+function unipileAccountId(a: HostAccount): string | undefined {
+  const id = a.fields["account_id"];
+  return typeof id === "string" && id !== "" ? id : undefined;
+}
+
+/**
+ * Run one pushed delivery through the plugin's handler and into the host inbox. The Unipile account named by the
+ * event is matched to one of the install's accounts (by its account_id field); the message is ingested under that
+ * account's channel id and the signature is checked with that account's webhook_secret when it has one. An event
+ * for an account this install does not have is logged and dropped, not an error. Throws when the delivery should
+ * fail (bad signature, not an event, host errors).
+ */
 export async function handleHostDelivery(d: HostDelivery, wiring: EndpointWiring): Promise<DeliveryOutcome> {
-  return handleUnipileDelivery(toEndpointDelivery(d), {
-    ...(wiring.signingSecret !== undefined ? { signingSecret: wiring.signingSecret } : {}),
+  const channels = new Map<string, string>();
+  const outcome = await handleUnipileDelivery(toEndpointDelivery(d), {
     ...(wiring.now ? { now: wiring.now } : {}),
+    async resolveAccount(unipileId) {
+      const account = (await wiring.accounts.list()).find((a) => unipileAccountId(a) === unipileId);
+      if (!account) {
+        await wiring.warn?.("a Unipile event came for an account that is not added to this install; skipped");
+        return null;
+      }
+      channels.set(unipileId, account.channelId);
+      return { signingSecret: await wiring.accounts.key(account.channelId, "webhook_secret") };
+    },
     async ingest(messages) {
       for (const m of messages) {
-        const result = await wiring.ingest(toIngestInput(m));
+        const channelId = channels.get(m.accountId);
+        if (channelId === undefined) throw new Error("no host account for the message");
+        const result = await wiring.ingest(toIngestInput(m, channelId));
         if (result.ingested === false && wiring.warn) {
           // The host's own rules refused it (for example an unknown channel): a retry cannot help, so log it only.
           await wiring.warn(`inbox refused a message: ${result.reason ?? "no reason given"}`);
@@ -112,6 +150,7 @@ export async function handleHostDelivery(d: HostDelivery, wiring: EndpointWiring
       }
     },
   });
+  return outcome;
 }
 
 /** A `fetch` for UnipileClient that goes through the host's checked fetch (which takes the address as a string). */
@@ -132,20 +171,46 @@ export interface OutboxRunResult {
 }
 
 /**
- * Pull waiting replies, send each with Unipile and acknowledge. The channel id of a reply is the Unipile account
- * id and its thread key the Unipile chat id (see toIngestInput). A reply that cannot be sent is acknowledged as
- * failed with a short reason; a missing thread key or empty text never reaches Unipile. Only the text is sent
+ * Pull waiting replies, send each with Unipile and acknowledge. A reply's channel id is the host's id for one of
+ * the install's accounts: that account gives the Unipile account id (its account_id field) and the API key
+ * (`accounts.key(channelId, "api_key")`); `clientFor` builds a client for a key, once per channel per run. The
+ * thread key is the Unipile chat id (see toIngestInput). A reply that cannot be sent (no such account, no key, no
+ * thread, a Unipile error) is acknowledged as failed with a short reason, never thrown. Only the text is sent
  * (attachments are not supported yet). Up to 5 pages of 20 per run.
  */
-export async function runOutbox(outbox: HostOutbox, client: UnipileClient): Promise<OutboxRunResult> {
+export async function runOutbox(
+  outbox: HostOutbox,
+  accounts: HostAccounts,
+  clientFor: (apiKey: string) => UnipileClient,
+): Promise<OutboxRunResult> {
   const totals: OutboxRunResult = { sent: 0, failed: 0 };
+  let known: HostAccount[] | undefined;
+  const senders = new Map<string, { accountId: string; client: UnipileClient } | { error: string }>();
+
+  async function senderFor(channelId: string) {
+    const cached = senders.get(channelId);
+    if (cached) return cached;
+    known ??= await accounts.list();
+    const account = known.find((a) => a.channelId === channelId);
+    const accountId = account && unipileAccountId(account);
+    let entry: { accountId: string; client: UnipileClient } | { error: string };
+    if (!account || !accountId) {
+      entry = { error: "this account is not set up in the plugin" };
+    } else {
+      const apiKey = await accounts.key(channelId, "api_key");
+      entry = apiKey ? { accountId, client: clientFor(apiKey) } : { error: "the Unipile API key is missing for this account" };
+    }
+    senders.set(channelId, entry);
+    return entry;
+  }
+
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const { items } = await outbox.pull({ limit: PAGE });
     if (items.length === 0) break;
     const ids: string[] = [];
     const failed: Array<{ id: string; reason: string }> = [];
     for (const item of items) {
-      const result = await sendItem(client, item);
+      const result = await sendItem(senderFor, item);
       if (result.ok) ids.push(item.id);
       else failed.push({ id: item.id, reason: reason(result.error) });
     }
@@ -157,9 +222,14 @@ export async function runOutbox(outbox: HostOutbox, client: UnipileClient): Prom
   return totals;
 }
 
-async function sendItem(client: UnipileClient, item: HostOutboxItem): Promise<SendResult> {
+async function sendItem(
+  senderFor: (channelId: string) => Promise<{ accountId: string; client: UnipileClient } | { error: string }>,
+  item: HostOutboxItem,
+): Promise<SendResult> {
   if (item.threadKey === undefined || item.threadKey === "") return { id: item.id, ok: false, error: "no thread to reply in" };
-  return sendOutbound(client, { id: item.id, accountId: item.channelId, threadId: item.threadKey, text: item.text });
+  const sender = await senderFor(item.channelId);
+  if ("error" in sender) return { id: item.id, ok: false, error: sender.error };
+  return sendOutbound(sender.client, { id: item.id, accountId: sender.accountId, threadId: item.threadKey, text: item.text });
 }
 
 function reason(text: string | undefined): string {

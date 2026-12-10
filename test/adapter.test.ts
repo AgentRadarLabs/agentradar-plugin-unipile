@@ -7,7 +7,7 @@ import {
   toEndpointDelivery,
   toIngestInput,
 } from "../src/plugin/adapter.js";
-import type { HostDelivery, HostIngestInput, HostOutbox, HostOutboxItem } from "../src/plugin/adapter.js";
+import type { HostAccount, HostAccounts, HostDelivery, HostIngestInput, HostOutbox, HostOutboxItem } from "../src/plugin/adapter.js";
 import { UnipileClient } from "../src/unipile/client.js";
 
 const SECRET = "whsec_x";
@@ -61,6 +61,9 @@ describe("toIngestInput", () => {
       occurredAt: "2026-03-01T10:00:00.000Z",
     });
   });
+  it("takes the host channel id when given", () => {
+    expect(toIngestInput({ ...base, text: "hi" }, "ch_9").channelId).toBe("ch_9");
+  });
   it("marks own messages and gives attachment-only messages a placeholder", () => {
     expect(toIngestInput({ ...base, isFromMe: true, text: "x" }).own).toBe(true);
     expect(toIngestInput({ ...base, attachmentsCount: 1 }).text).toBe("[1 attachment]");
@@ -69,56 +72,116 @@ describe("toIngestInput", () => {
   });
 });
 
+/** Fake host accounts: per channel, its fields and its stored keys. */
+function fakeAccounts(accounts: HostAccount[], keys: Record<string, Record<string, string>> = {}) {
+  const key = vi.fn(async (channelId: string, k: string) => keys[channelId]?.[k]);
+  const list = vi.fn(async () => accounts);
+  const host: HostAccounts = { list, key };
+  return { host, list, key };
+}
+
+const ACC: HostAccount = { channelId: "ch_1", fields: { account_id: "acc_1" } };
+
 describe("handleHostDelivery", () => {
-  it("ingests a message.new through the host inbox", async () => {
+  it("ingests a message.new under the host account's channel id, not the Unipile id", async () => {
     const ingest = vi.fn(async (_: HostIngestInput) => ({ ok: true as const, duplicate: false }));
-    const out = await handleHostDelivery(delivery(body()), { ingest });
+    const { host } = fakeAccounts([{ channelId: "ch_0", fields: { account_id: "acc_0" } }, ACC]);
+    const out = await handleHostDelivery(delivery(body()), { ingest, accounts: host });
     expect(out).toEqual({ status: "ingested", count: 1 });
     expect(ingest).toHaveBeenCalledTimes(1);
-    expect(ingest.mock.calls[0]![0]).toMatchObject({ channelId: "acc_1", deliveryId: "m1", text: "héllo", threadKey: "chat_1" });
+    expect(ingest.mock.calls[0]![0]).toMatchObject({ channelId: "ch_1", deliveryId: "m1", text: "héllo", threadKey: "chat_1" });
   });
 
-  it("checks the signature against the raw bytes when a secret is given", async () => {
+  it("warns and skips an event for an account that is not in this install, without throwing", async () => {
     const ingest = vi.fn(async () => ({ ok: true as const }));
+    const warn = vi.fn(async (_: string) => {});
+    const { host, key } = fakeAccounts([ACC], { ch_1: { webhook_secret: SECRET } });
+    const text = body({ account_id: "acc_other" });
+    const out = await handleHostDelivery(delivery(text), { ingest, warn, accounts: host, now: NOW });
+    expect(out).toEqual({ status: "ignored", reason: "unknown-account" });
+    expect(ingest).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatch(/not added to this install/);
+    expect(warn.mock.calls[0]![0]).not.toContain("acc_other");
+    expect(key).not.toHaveBeenCalled();
+  });
+
+  it("ignores an account whose account_id field is missing or empty", async () => {
+    const ingest = vi.fn(async () => ({ ok: true as const }));
+    const { host } = fakeAccounts([{ channelId: "ch_x", fields: {} }, { channelId: "ch_y", fields: { account_id: "" } }]);
+    expect(await handleHostDelivery(delivery(body()), { ingest, accounts: host })).toMatchObject({ status: "ignored" });
+    expect(ingest).not.toHaveBeenCalled();
+  });
+
+  it("checks the signature with the matched account's own webhook secret, against the raw bytes", async () => {
+    const ingest = vi.fn(async () => ({ ok: true as const }));
+    const { host, key } = fakeAccounts(
+      [{ channelId: "ch_0", fields: { account_id: "acc_0" } }, ACC],
+      { ch_0: { webhook_secret: "other_account_secret" }, ch_1: { webhook_secret: SECRET } },
+    );
     const text = body();
     await expect(
-      handleHostDelivery(delivery(text, { "unipile-signature": sign(text) }), { ingest, signingSecret: SECRET, now: NOW }),
+      handleHostDelivery(delivery(text, { "unipile-signature": sign(text) }), { ingest, accounts: host, now: NOW }),
     ).resolves.toEqual({ status: "ingested", count: 1 });
-    await expect(
-      handleHostDelivery(delivery(text, { "unipile-signature": sign(text, "other") }), { ingest, signingSecret: SECRET, now: NOW }),
-    ).rejects.toThrow(/signature/);
-    await expect(handleHostDelivery(delivery(text), { ingest, signingSecret: SECRET, now: NOW })).rejects.toThrow(/missing/);
+    expect(key).toHaveBeenCalledWith("ch_1", "webhook_secret");
+    // Signed with another account's secret, with a wrong secret, or not signed at all: refused, nothing ingested.
+    for (const header of [sign(text, "other_account_secret"), sign(text, "nope")]) {
+      await expect(
+        handleHostDelivery(delivery(text, { "unipile-signature": header }), { ingest, accounts: host, now: NOW }),
+      ).rejects.toThrow(/signature/);
+    }
+    await expect(handleHostDelivery(delivery(text), { ingest, accounts: host, now: NOW })).rejects.toThrow(/missing/);
+    expect(ingest).toHaveBeenCalledTimes(1);
   });
 
-  it("skips the signature check without a secret (the server already checked)", async () => {
+  it("refuses a tampered body before it is mapped or ingested", async () => {
     const ingest = vi.fn(async () => ({ ok: true as const }));
-    await handleHostDelivery(delivery(body()), { ingest });
-    await handleHostDelivery(delivery(body()), { ingest, signingSecret: "" });
+    const { host } = fakeAccounts([ACC], { ch_1: { webhook_secret: SECRET } });
+    const signed = body();
+    const tampered = body({}, { text: "evil" });
+    await expect(
+      handleHostDelivery(delivery(tampered, { "unipile-signature": sign(signed) }), { ingest, accounts: host, now: NOW }),
+    ).rejects.toThrow(/signature/);
+    expect(ingest).not.toHaveBeenCalled();
+  });
+
+  it("skips the signature check when the account has no webhook secret (the server already checked)", async () => {
+    const ingest = vi.fn(async () => ({ ok: true as const }));
+    const a = fakeAccounts([ACC]);
+    const b = fakeAccounts([ACC], { ch_1: { webhook_secret: "" } });
+    await handleHostDelivery(delivery(body()), { ingest, accounts: a.host });
+    await handleHostDelivery(delivery(body()), { ingest, accounts: b.host });
     expect(ingest).toHaveBeenCalledTimes(2);
   });
 
   it("ignores own sends and other event types without ingesting", async () => {
     const ingest = vi.fn(async () => ({ ok: true as const }));
-    expect(await handleHostDelivery(delivery(body({}, { is_sender: true })), { ingest })).toMatchObject({ status: "ignored" });
-    expect(await handleHostDelivery(delivery(body({ type: "message.read" })), { ingest })).toMatchObject({ status: "ignored" });
+    const { host } = fakeAccounts([ACC]);
+    expect(await handleHostDelivery(delivery(body({}, { is_sender: true })), { ingest, accounts: host })).toMatchObject({ status: "ignored" });
+    expect(await handleHostDelivery(delivery(body({ type: "message.read" })), { ingest, accounts: host })).toMatchObject({ status: "ignored" });
     expect(ingest).not.toHaveBeenCalled();
   });
 
   it("throws on a body that is not an event, so the delivery fails", async () => {
     const ingest = vi.fn(async () => ({ ok: true as const }));
-    await expect(handleHostDelivery(delivery("not json"), { ingest })).rejects.toThrow(/not a Unipile event/);
+    const { host } = fakeAccounts([ACC]);
+    await expect(handleHostDelivery(delivery("not json"), { ingest, accounts: host })).rejects.toThrow(/not a Unipile event/);
   });
 
   it("logs, and does not throw, when the host inbox refuses a message", async () => {
-    const warn = vi.fn(async () => {});
+    const warn = vi.fn(async (_: string) => {});
     const ingest = async () => ({ ok: true as const, ingested: false as const, reason: "unknown channel" });
-    await expect(handleHostDelivery(delivery(body()), { ingest, warn })).resolves.toEqual({ status: "ingested", count: 1 });
+    const { host } = fakeAccounts([ACC]);
+    await expect(handleHostDelivery(delivery(body()), { ingest, warn, accounts: host })).resolves.toEqual({ status: "ingested", count: 1 });
     expect(warn).toHaveBeenCalledWith("inbox refused a message: unknown channel");
   });
 
-  it("propagates an ingest error", async () => {
+  it("propagates an ingest error and an accounts error", async () => {
+    const { host } = fakeAccounts([ACC]);
     const ingest = async (): Promise<never> => { throw new Error("bridge down"); };
-    await expect(handleHostDelivery(delivery(body()), { ingest })).rejects.toThrow("bridge down");
+    await expect(handleHostDelivery(delivery(body()), { ingest, accounts: host })).rejects.toThrow("bridge down");
+    const broken: HostAccounts = { list: async () => { throw new Error("accounts bridge not available yet"); }, key: async () => undefined };
+    await expect(handleHostDelivery(delivery(body()), { ingest: async () => ({ ok: true as const }), accounts: broken })).rejects.toThrow(/not available/);
   });
 });
 
@@ -141,50 +204,114 @@ function fakeOutbox(pages: HostOutboxItem[][]) {
 }
 
 function clientWith(handler: (url: string, init: RequestInit) => Response) {
-  const calls: Array<{ url: string; body: string }> = [];
-  const client = new UnipileClient({
-    apiKey: "KEY",
-    maxRetries: 0,
-    fetch: (async (input: string | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), body: String(init?.body ?? "") });
-      return handler(String(input), init ?? {});
-    }) as typeof fetch,
-  });
-  return { client, calls };
+  const calls: Array<{ url: string; body: string; auth: string }> = [];
+  const made: string[] = [];
+  const clientFor = (apiKey: string) => {
+    made.push(apiKey);
+    return new UnipileClient({
+      apiKey,
+      maxRetries: 0,
+      fetch: (async (input: string | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        calls.push({ url: String(input), body: String(init?.body ?? ""), auth: headers.get("x-api-key") ?? "" });
+        return handler(String(input), init ?? {});
+      }) as typeof fetch,
+    });
+  };
+  return { clientFor, calls, made };
 }
+
+const OUT_ACCOUNTS = fakeAccounts(
+  [
+    { channelId: "ch_1", fields: { account_id: "acc_1" } },
+    { channelId: "ch_2", fields: { account_id: "acc_2" } },
+    { channelId: "ch_nokey", fields: { account_id: "acc_3" } },
+    { channelId: "ch_noid", fields: {} },
+  ],
+  { ch_1: { api_key: "KEY1" }, ch_2: { api_key: "KEY2" }, ch_noid: { api_key: "KEY4" } },
+).host;
 
 describe("runOutbox", () => {
   const item = (over: Partial<HostOutboxItem> = {}): HostOutboxItem => ({
-    id: "o1", channelId: "acc_1", threadKey: "chat_1", text: "hello", attachments: [], ...over,
+    id: "o1", channelId: "ch_1", threadKey: "chat_1", text: "hello", attachments: [], ...over,
   });
+  const ok = () => new Response(JSON.stringify({ message_id: "pm1" }), { status: 200 });
 
-  it("sends each reply into acc/chat and acks the sent ids", async () => {
-    const { client, calls } = clientWith(() => new Response(JSON.stringify({ message_id: "pm1" }), { status: 200 }));
+  it("sends each reply into the account's Unipile id and chat, and acks the sent ids", async () => {
+    const { clientFor, calls } = clientWith(ok);
     const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2", text: "second" })]]);
-    const r = await runOutbox(outbox, client);
+    const r = await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
     expect(r).toEqual({ sent: 2, failed: 0 });
     expect(calls[0]!.url).toBe("https://api.unipile.com/v2/acc_1/chats/chat_1/messages/send");
     expect(JSON.parse(calls[0]!.body)).toEqual({ text: "hello" });
     expect(acks).toEqual([{ ids: ["o1", "o2"] }]);
   });
 
+  it("uses each channel's own account id and api key", async () => {
+    const { clientFor, calls, made } = clientWith(ok);
+    const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2", channelId: "ch_2", threadKey: "chat_9" })]]);
+    await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://api.unipile.com/v2/acc_1/chats/chat_1/messages/send",
+      "https://api.unipile.com/v2/acc_2/chats/chat_9/messages/send",
+    ]);
+    expect(made).toEqual(["KEY1", "KEY2"]);
+    expect(calls.map((c) => c.auth)).toEqual(["KEY1", "KEY2"]);
+    expect(acks).toEqual([{ ids: ["o1", "o2"] }]);
+  });
+
+  it("builds one client per channel per run, and lists accounts once", async () => {
+    const { clientFor, made } = clientWith(ok);
+    const accounts = fakeAccounts(
+      [{ channelId: "ch_1", fields: { account_id: "acc_1" } }, { channelId: "ch_2", fields: { account_id: "acc_2" } }],
+      { ch_1: { api_key: "KEY1" }, ch_2: { api_key: "KEY2" } },
+    );
+    const { outbox } = fakeOutbox([[
+      item({ id: "a" }), item({ id: "b", channelId: "ch_2" }), item({ id: "c" }), item({ id: "d", channelId: "ch_2" }), item({ id: "e" }),
+    ]]);
+    const r = await runOutbox(outbox, accounts.host, clientFor);
+    expect(r.sent).toBe(5);
+    expect(made).toEqual(["KEY1", "KEY2"]);
+    expect(accounts.list).toHaveBeenCalledTimes(1);
+    expect(accounts.key).toHaveBeenCalledTimes(2);
+  });
+
+  it("acks a reply failed, with a plain reason and no throw, when its account or key is missing", async () => {
+    const { clientFor, calls, made } = clientWith(ok);
+    const { outbox, acks } = fakeOutbox([[
+      item({ id: "ghost", channelId: "ch_ghost" }),
+      item({ id: "nokey", channelId: "ch_nokey" }),
+      item({ id: "noid", channelId: "ch_noid" }),
+      item({ id: "fine" }),
+    ]]);
+    const r = await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
+    expect(r).toEqual({ sent: 1, failed: 3 });
+    expect(acks[0]!.ids).toEqual(["fine"]);
+    const reasons = Object.fromEntries(acks[0]!.failed!.map((f) => [f.id, f.reason]));
+    expect(reasons["ghost"]).toMatch(/not set up/);
+    expect(reasons["nokey"]).toMatch(/API key is missing/);
+    expect(reasons["noid"]).toMatch(/not set up/);
+    expect(calls).toHaveLength(1);
+    expect(made).toEqual(["KEY1"]);
+  });
+
   it("acks a failed send with a short reason, and never leaks the key", async () => {
-    const { client } = clientWith(() => new Response(JSON.stringify({ title: "Forbidden KEY" }), { status: 403 }));
+    const { clientFor } = clientWith(() => new Response(JSON.stringify({ title: "Forbidden KEY1" }), { status: 403 }));
     const { outbox, acks } = fakeOutbox([[item()]]);
-    const r = await runOutbox(outbox, client);
+    const r = await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
     expect(r).toEqual({ sent: 0, failed: 1 });
     expect(acks).toHaveLength(1);
     expect(acks[0]!.ids).toEqual([]);
     expect(acks[0]!.failed![0]!.id).toBe("o1");
     expect(acks[0]!.failed![0]!.reason).toMatch(/403/);
-    expect(acks[0]!.failed![0]!.reason).not.toContain("KEY");
+    expect(acks[0]!.failed![0]!.reason).not.toContain("KEY1");
     expect(acks[0]!.failed![0]!.reason.length).toBeLessThanOrEqual(500);
   });
 
   it("fails a reply with no thread or no text without calling Unipile", async () => {
-    const { client, calls } = clientWith(() => new Response("{}", { status: 200 }));
+    const { clientFor, calls } = clientWith(ok);
     const { outbox, acks } = fakeOutbox([[item({ threadKey: undefined }), item({ id: "o2", text: "" })]]);
-    const r = await runOutbox(outbox, client);
+    const r = await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
     expect(r).toEqual({ sent: 0, failed: 2 });
     expect(calls).toHaveLength(0);
     expect(acks[0]!.failed!.map((f) => f.id)).toEqual(["o1", "o2"]);
@@ -192,33 +319,36 @@ describe("runOutbox", () => {
 
   it("mixes sent and failed in one ack", async () => {
     let n = 0;
-    const { client } = clientWith(() => (n++ === 0 ? new Response("{}", { status: 200 }) : new Response("{}", { status: 500 })));
+    const { clientFor } = clientWith(() => (n++ === 0 ? new Response("{}", { status: 200 }) : new Response("{}", { status: 500 })));
     const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2" })]]);
-    await runOutbox(outbox, client);
+    await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
     expect(acks[0]!.ids).toEqual(["o1"]);
     expect(acks[0]!.failed!.map((f) => f.id)).toEqual(["o2"]);
   });
 
-  it("does not ack when nothing is waiting", async () => {
-    const { client } = clientWith(() => new Response("{}", { status: 200 }));
+  it("does not ack, or look up accounts, when nothing is waiting", async () => {
+    const { clientFor } = clientWith(ok);
     const { outbox, acks, pull } = fakeOutbox([]);
-    expect(await runOutbox(outbox, client)).toEqual({ sent: 0, failed: 0 });
+    const accounts = fakeAccounts([]);
+    expect(await runOutbox(outbox, accounts.host, clientFor)).toEqual({ sent: 0, failed: 0 });
     expect(acks).toEqual([]);
     expect(pull).toHaveBeenCalledTimes(1);
+    expect(accounts.list).not.toHaveBeenCalled();
   });
 
   it("keeps pulling while pages are full, at most 5 rounds", async () => {
     const page = (p: number) => Array.from({ length: 20 }, (_, i) => item({ id: `o${p}-${i}` }));
-    const { client } = clientWith(() => new Response("{}", { status: 200 }));
+    const { clientFor, made } = clientWith(ok);
     const { outbox, acks } = fakeOutbox(Array.from({ length: 8 }, (_, p) => page(p)));
-    const r = await runOutbox(outbox, client);
+    const r = await runOutbox(outbox, OUT_ACCOUNTS, clientFor);
     expect(r.sent).toBe(100);
     expect(acks).toHaveLength(5);
+    expect(made).toEqual(["KEY1"]);
   });
 
   it("rethrows when the ack fails", async () => {
-    const { client } = clientWith(() => new Response("{}", { status: 200 }));
+    const { clientFor } = clientWith(ok);
     const outbox: HostOutbox = { pull: async () => ({ items: [item()] }), ack: async () => { throw new Error("ack failed"); } };
-    await expect(runOutbox(outbox, client)).rejects.toThrow("ack failed");
+    await expect(runOutbox(outbox, OUT_ACCOUNTS, clientFor)).rejects.toThrow("ack failed");
   });
 });

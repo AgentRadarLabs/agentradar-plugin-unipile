@@ -16,4 +16,4 @@ export function sdkDir() {
   return abs;
 }
 
-export const SDK_SPECIFIER = "@agentradar/community-sdk";
+export const SDK_SPECIFIER = "@agentradar/plugin-sdk";

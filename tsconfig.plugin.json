@@ -15,7 +15,7 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@agentradar/community-sdk": ["./sdk.local/index.ts"],
+      "@agentradar/plugin-sdk": ["./sdk.local/index.ts"],
       "zod": ["./node_modules/zod"]
     }
   },
