@@ -29,5 +29,12 @@ First release: the Instagram channel layer on Unipile API v2. Not yet wired to t
 - Replying to a request accepts it, as in the Instagram app.
 
 ### Known limits
-- Text only for sending; attachments are counted on incoming messages, not downloaded.
+- Text only for sending; attachments are counted on incoming messages, not downloaded. Live, an image arrived
+  with its type, MIME type and a link, and Unipile's attachment endpoint returned the image, so download can come
+  later. Quoted replies arrive with Unipile's `quoted` field, which the plugin does not map yet.
+- Unipile rate-limits each route per account: live, 100 calls a day. A poll costs about 4 list calls plus one
+  per chat it opens, and it opens every request and partnership chat (up to `maxChats`, 20 by default, each), so
+  polling every few minutes runs out within hours; the plugin then reports a cut-short poll and keeps its state
+  (nothing is lost, the next poll catches up). Poll sparingly or raise the limits in Unipile's dashboard.
+- Only the `maxChats` newest request and partnership chats are read on each poll.
 - Unipile cannot delete an Instagram chat (only messages).

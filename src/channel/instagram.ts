@@ -58,6 +58,8 @@ interface Paged<T> {
   items: T[];
   /** True when more pages existed but a bound (maxPages / maxItems) or a rate limit stopped the walk. */
   truncated: boolean;
+  /** True when that stop was a rate limit. */
+  rateLimited?: boolean;
 }
 
 interface CollectOptions<T> {
@@ -86,7 +88,7 @@ async function collect<T>(
     try {
       res = await fetchPage(opts);
     } catch (err) {
-      if (tolerateRateLimit && isRateLimitError(err)) return { items, truncated: true };
+      if (tolerateRateLimit && isRateLimitError(err)) return { items, truncated: true, rateLimited: true };
       throw err;
     }
     const data = Array.isArray(res?.data) ? res.data : [];
@@ -132,7 +134,8 @@ async function readableInboxes(client: UnipileClient, accountId: string): Promis
  * requests, partnership; the inboxes are listed once per poll, and the default chat list is used when the
  * account has no inbox listing). Chats and messages are listed newest first (cursor paging), so the walk
  * stops early once it reaches data older than `since`. maxChats applies per inbox; a chat found in several
- * inboxes is read once. Messages come back oldest first, deduped by externalId; events (reactions), hidden
+ * inboxes is read once. Request and partnership inboxes are read up to their maxChats newest chats on every
+ * poll; chats past that are not read, and that alone does not mark the poll truncated. Messages come back oldest first, deduped by externalId; events (reactions), hidden
  * and deleted messages are skipped. Messages of the PENDING inbox carry isRequest: true.
  *
  * First poll (state.since undefined): reads nothing and returns since = now, unless opts.backfillSince
@@ -198,7 +201,10 @@ export async function pollInbound(
           trustsTimestamp && sinceMs !== undefined && page.some((c) => (toMs(c.last_message_timestamp) ?? Infinity) < sinceMs),
       },
     );
-    if (found.truncated) truncated = true;
+    // Request and partnership chats can't be told apart by timestamp, so their list is read up to maxChats every
+    // poll; more chats than that (live: the main account had more than 15 requests) is the normal case, not a cut
+    // poll, or the state would never advance. Only a rate limit counts there.
+    if (found.rateLimited || (found.truncated && trustsTimestamp)) truncated = true;
     for (const chat of found.items) {
       const known = chats.get(chat.id);
       if (!known) chats.set(chat.id, { chat, isRequest, trustsTimestamp });

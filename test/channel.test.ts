@@ -495,6 +495,24 @@ describe("pollInbound inboxes", () => {
     expect(r.nextState).toEqual(since);
   });
 
+  it("does not flag truncation when only the request or partnership list is longer than maxChats", async () => {
+    // Live: the main account had more than 15 request chats; flagging that would freeze the state forever.
+    const t = "2026-03-01T12:00:00Z";
+    const client = mockClient({
+      listInboxes: vi.fn(async () => ({ data: [inbox("INBOX"), inbox("PENDING"), inbox("PARTNERSHIP")] })),
+      listInboxChats: inboxChats({
+        INBOX: [chat("a1", t)],
+        PENDING: [chat("b1", t), chat("b2", t), chat("b3", t)],
+        PARTNERSHIP: [chat("p1", t), chat("p2", t), chat("p3", t)],
+      }),
+      listMessages: vi.fn(async (_a: string, id: string) => ({ data: [msg(`m_${id}`, t, { chat_id: id })] })),
+    });
+    const r = await pollInbound(client, ACC, since, { maxChats: 2 });
+    expect(client.listMessages.mock.calls.map((c) => c[1])).toEqual(["a1", "b1", "b2", "p1", "p2"]);
+    expect(r.truncated).toBe(false);
+    expect(r.nextState.since).toBe("2026-03-01T12:00:00.000Z");
+  });
+
   it("per-inbox maxChats does not truncate when each inbox fits", async () => {
     const t = "2026-03-01T12:00:00Z";
     const client = mockClient({
