@@ -388,6 +388,30 @@ describe("pollInbound inboxes", () => {
     expect(r.truncated).toBe(false);
   });
 
+  it("opens request and partnership chats even when their last_message_timestamp is stale, and only reads", async () => {
+    // Live: a request chat's last_message_timestamp did not move when a new message arrived.
+    const writes = { sendMessage: vi.fn(), startChat: vi.fn(), deleteMessage: vi.fn() };
+    const client = mockClient({
+      ...writes,
+      listInboxes: vi.fn(async () => ({ data: [inbox("INBOX"), inbox("PENDING"), inbox("PARTNERSHIP")] })),
+      listInboxChats: inboxChats({
+        INBOX: [chat("c_main", "2026-03-01T09:00:00Z")],
+        PENDING: [chat("c_req", "2026-03-01T09:00:00Z")],
+        PARTNERSHIP: [chat("c_part", "2026-03-01T09:00:00Z")],
+      }),
+      listMessages: byChat({
+        c_main: [msg("m_main", "2026-03-01T12:00:00Z", { chat_id: "c_main" })],
+        c_req: [msg("m_req", "2026-03-01T13:00:00Z", { chat_id: "c_req" })],
+        c_part: [msg("m_part", "2026-03-01T11:00:00Z", { chat_id: "c_part" })],
+      }),
+    });
+    const r = await pollInbound(client, ACC, since);
+    // The primary inbox still trusts its timestamp (c_main skipped); the other two are opened.
+    expect(r.messages.map((m) => m.externalId)).toEqual(["m_part", "m_req"]);
+    expect(r.messages.map((m) => m.isRequest)).toEqual([undefined, true]);
+    for (const w of Object.values(writes)) expect(w).not.toHaveBeenCalled();
+  });
+
   it("skips disabled inboxes", async () => {
     const client = mockClient({
       listInboxes: vi.fn(async () => ({ data: [inbox("INBOX"), inbox("PENDING", true)] })),

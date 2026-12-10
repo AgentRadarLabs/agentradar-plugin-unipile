@@ -105,6 +105,7 @@ async function collect<T>(
 }
 
 /** The inbox id whose chats are message requests (a first DM from someone new). */
+const PRIMARY_INBOX_ID = "INBOX";
 const REQUESTS_INBOX_ID = "PENDING";
 
 interface InboxTarget {
@@ -179,9 +180,12 @@ export async function pollInbound(
 
   let truncated = false;
   // chat id -> is it a message request (a chat listed in several inboxes counts as a request only if all say so)
-  const chats = new Map<string, { chat: UnipileChat; isRequest: boolean }>();
+  // trustsTimestamp: false for chats outside the primary inbox. Live, a message request's last_message_timestamp
+  // stayed stale after a new message arrived, so those chats are always opened (one page, read-only).
+  const chats = new Map<string, { chat: UnipileChat; isRequest: boolean; trustsTimestamp: boolean }>();
   for (const inbox of inboxes) {
     const isRequest = inbox.id === REQUESTS_INBOX_ID;
+    const trustsTimestamp = inbox.id === undefined || inbox.id === PRIMARY_INBOX_ID;
     // Early stop is strict (<): messages at exactly `since` may still have unseen same-millisecond siblings.
     const found = await collect(
       (o) => (inbox.id === undefined ? client.listChats(accountId, o) : client.listInboxChats(accountId, inbox.id, o)),
@@ -190,21 +194,25 @@ export async function pollInbound(
         maxPages,
         maxItems: maxChats,
         tolerateRateLimit: true,
-        stop: (page) => sinceMs !== undefined && page.some((c) => (toMs(c.last_message_timestamp) ?? Infinity) < sinceMs),
+        stop: (page) =>
+          trustsTimestamp && sinceMs !== undefined && page.some((c) => (toMs(c.last_message_timestamp) ?? Infinity) < sinceMs),
       },
     );
     if (found.truncated) truncated = true;
     for (const chat of found.items) {
       const known = chats.get(chat.id);
-      if (!known) chats.set(chat.id, { chat, isRequest });
-      else if (!isRequest) known.isRequest = false;
+      if (!known) chats.set(chat.id, { chat, isRequest, trustsTimestamp });
+      else {
+        if (!isRequest) known.isRequest = false;
+        if (!trustsTimestamp) known.trustsTimestamp = false;
+      }
     }
   }
 
   const byId = new Map<string, InboundMessage>();
-  for (const { chat, isRequest } of chats.values()) {
+  for (const { chat, isRequest, trustsTimestamp } of chats.values()) {
     const lastMs = toMs(chat.last_message_timestamp);
-    if (sinceMs !== undefined && lastMs !== undefined && lastMs < sinceMs) continue;
+    if (trustsTimestamp && sinceMs !== undefined && lastMs !== undefined && lastMs < sinceMs) continue;
     const msgs = await collect((o) => client.listMessages(accountId, chat.id, o), {
       pageSize,
       maxPages,
