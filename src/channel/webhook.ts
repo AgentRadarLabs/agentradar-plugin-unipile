@@ -25,6 +25,8 @@ export interface UnipileEvent {
   id: string;
   type: string;
   accountId: string;
+  /** The envelope's `account_provider` (e.g. "INSTAGRAM", "LINKEDIN"), when present as a string. */
+  accountProvider?: string;
   payload: unknown;
 }
 
@@ -81,20 +83,27 @@ export function parseUnipileEvent(body: string): UnipileEvent | null {
     return null;
   }
   if (typeof json !== "object" || json === null || Array.isArray(json)) return null;
-  const { id, type, account_id: accountId, payload } = json as Record<string, unknown>;
+  const { id, type, account_id: accountId, account_provider: accountProvider, payload } = json as Record<
+    string,
+    unknown
+  >;
   if (typeof id !== "string" || id === "") return null;
   if (typeof type !== "string" || type === "") return null;
   if (typeof accountId !== "string" || accountId === "") return null;
   if (payload === undefined || payload === null) return null;
-  return { id, type, accountId, payload };
+  const event: UnipileEvent = { id, type, accountId, payload };
+  if (typeof accountProvider === "string") event.accountProvider = accountProvider;
+  return event;
 }
 
 /**
  * Map a message.new event to an inbound message. Null for other event types, messages toInbound drops
- * (deleted, hidden, reactions) and our own sends (they fire message.new too).
+ * (deleted, hidden, reactions), our own sends (they fire message.new too) and accounts of another provider
+ * (a company's Unipile key can also hold LinkedIn or WhatsApp accounts). A missing provider is accepted.
  */
 export function inboundFromMessageNew(event: UnipileEvent): InboundMessage | null {
   if (event.type !== "message.new") return null;
+  if (event.accountProvider !== undefined && event.accountProvider.toLowerCase() !== "instagram") return null;
   const message = event.payload;
   if (typeof message !== "object" || message === null) return null;
   const m = message as UnipileMessage;

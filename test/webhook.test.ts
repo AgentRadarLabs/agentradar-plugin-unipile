@@ -167,4 +167,27 @@ describe("inboundFromMessageNew", () => {
     expect(inboundFromMessageNew(parseUnipileEvent(event("message.new", "oops"))!)).toBeNull();
     expect(inboundFromMessageNew(parseUnipileEvent(event("message.new", {}))!)).toBeNull();
   });
+
+  it("reads account_provider into the envelope, strings only", () => {
+    const withProvider = JSON.stringify({ id: "e", type: "t", account_id: "a", account_provider: "INSTAGRAM", payload: {} });
+    const nonString = JSON.stringify({ id: "e", type: "t", account_id: "a", account_provider: 5, payload: {} });
+    expect(parseUnipileEvent(withProvider)?.accountProvider).toBe("INSTAGRAM");
+    expect(parseUnipileEvent(nonString)).not.toHaveProperty("accountProvider");
+  });
+
+  it("drops messages of another provider, matches instagram case-insensitively, accepts an absent provider", () => {
+    const mk = (provider?: string) =>
+      inboundFromMessageNew({
+        id: "e",
+        type: "message.new",
+        accountId: "acc_1",
+        ...(provider === undefined ? {} : { accountProvider: provider }),
+        payload: msg(),
+      });
+    expect(mk("LINKEDIN")).toBeNull();
+    expect(mk("WHATSAPP")).toBeNull();
+    expect(mk("INSTAGRAM")?.externalId).toBe("m1");
+    expect(mk("instagram")?.externalId).toBe("m1");
+    expect(mk(undefined)?.externalId).toBe("m1");
+  });
 });
