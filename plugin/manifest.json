@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "slug": "unipile-instagram",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "displayName": "Unipile Instagram",
   "description": "Answer Instagram direct messages from your agents. Messages reach your inbox through Unipile and replies go back out the same way.",
   "needs": "A Unipile account with an Instagram account linked, its API key, and a Unipile webhook pointed at this plugin.",

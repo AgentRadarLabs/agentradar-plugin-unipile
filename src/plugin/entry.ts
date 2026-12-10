@@ -1,25 +1,35 @@
 /**
- * The plugin's entry file: the only file that imports the AgentRadar plugin toolkit. It is excluded from the
- * main typecheck and tested through the bundle step (see scripts/bundle-plugin.mjs); the logic lives in
- * adapter.ts, which does not import the toolkit.
+ * The plugin's entry file: the only file that imports the AgentRadar plugin toolkit. The main typecheck sees the
+ * toolkit through the types-only stub in types/plugin-sdk.d.ts; the bundle and `typecheck:plugin` use the real
+ * toolkit (see scripts/bundle-plugin.mjs). The logic lives in adapter.ts, which does not import the toolkit.
  */
 import { defineCommunityPlugin, runLambda } from "@agentradar/plugin-sdk";
 import type { EndpointContext, OutboxContext, PluginDelivery } from "@agentradar/plugin-sdk";
 import manifest from "../../plugin/manifest.json" with { type: "json" };
 import { clientFetch, handleHostDelivery, runOutbox } from "./adapter.js";
-import type { HostAccounts } from "./adapter.js";
+import type { HostAccount, HostAccounts } from "./adapter.js";
 import { UnipileClient } from "../unipile/client.js";
 
+/** The two calls of the accounts bridge, declared here so this file typechecks with or without them in the toolkit. */
+interface AccountsBridge {
+  list(): Promise<HostAccount[]>;
+}
+interface SecretsBridge {
+  get(key: string, opts: { account: string }): Promise<string>;
+}
+
 /**
- * SEAM: the install's accounts and their keys. The platform's accounts bridge (`accounts.list()` and
- * `secrets.get(key, { account })`) is not in the toolkit yet, so this refuses. When the toolkit's context exposes
- * it, return an object that maps those two calls onto HostAccounts and this is the only line to change.
+ * SEAM: the install's accounts and their keys. The platform's accounts bridge (`ctx.accounts.list()` and
+ * `ctx.secrets.get(key, { account })`) is being added to the toolkit: when the context has both, they are mapped
+ * onto HostAccounts here; until then this refuses. Errors from `secrets.get` are not interpreted: they propagate.
  */
-function hostAccounts(_ctx: EndpointContext | OutboxContext): HostAccounts {
-  const unavailable = async (): Promise<never> => {
-    throw new Error("accounts bridge not available yet");
+function hostAccounts(ctx: EndpointContext | OutboxContext): HostAccounts {
+  const { accounts, secrets } = ctx as { accounts?: AccountsBridge; secrets?: SecretsBridge };
+  if (!accounts || !secrets) throw new Error("accounts bridge not available yet");
+  return {
+    list: async () => accounts.list(),
+    key: async (channelId, key) => secrets.get(key, { account: channelId }),
   };
-  return { list: unavailable, key: unavailable };
 }
 
 export const plugin = defineCommunityPlugin({
