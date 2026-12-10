@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0
+
+The first stable release, for install on AgentRadar staging. The code is the same as 0.1.0-rc.2; AgentRadar installs
+only stable versions, so the pushed-DM check on staging runs on this one.
+- The catalogue name is "Unipile" (was "Unipile Instagram").
+
 ## 0.1.0-rc.2 (pre-release, staging review only)
 
 Since rc.1 (tagged, never submitted): the webhook secret is a required field, as the toolkit requires for a
