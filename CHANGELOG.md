@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First release: the Instagram channel layer on Unipile API v2. Not yet wired to the AgentRadar plugin SDK
+(that lands in a later release, once the SDK is published).
+
+### What it does
+- Reads Instagram DMs from every inbox Unipile exposes: the primary inbox, message requests and partnership
+  messages. Messages from the requests inbox carry `isRequest: true`.
+- The first poll starts from "now" and reads no history; `backfillSince` opts into history.
+- Skips deleted, hidden and event messages (reactions and similar).
+- Never loses two messages sent in the same millisecond, and never moves the poll state past a poll that was
+  cut short (by limits or a rate limit).
+- Retries reads on 429/503 with backoff (honours `Retry-After`); sends are never retried, so nothing is sent twice.
+- Asks Unipile for uncached lists: Unipile caches GETs for up to an hour, which hid new message requests.
+- Sends text replies into an existing chat.
+
+### Read-only check on message requests (live, on two test accounts owned by the same person)
+- Polling only lists and reads; a test checks it never calls send, start-chat or delete.
+- Reading a chat's messages did not mark them seen: the sender still saw "not seen" after several reads, and
+  flipped to "seen" only after an explicit mark-as-read, which the plugin never calls.
+- A real message request stayed a request (was not moved to the primary inbox) after being polled.
+- Replying to a request accepts it, as in the Instagram app.
+
+### Known limits
+- Text only for sending; attachments are counted on incoming messages, not downloaded.
+- Unipile cannot delete an Instagram chat (only messages).
