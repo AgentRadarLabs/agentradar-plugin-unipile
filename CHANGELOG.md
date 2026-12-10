@@ -5,6 +5,12 @@
 First release: the Instagram channel layer on Unipile API v2. Not yet wired to the AgentRadar plugin SDK
 (that lands in a later release, once the SDK is published).
 
+### Plugin entry (feat/sdk-entry)
+- `src/plugin/entry.ts` wires the channel layer to the AgentRadar community toolkit; `src/plugin/adapter.ts` holds the
+  testable logic and does not import the toolkit. `plugin/manifest.json` is the real manifest.
+- Build it with `AR_SDK_DIR=<folder with the toolkit's index.ts> npm run bundle:plugin` (also `validate:manifest` and
+  `typecheck:plugin`). The toolkit is never vendored or referenced by path in this repo.
+
 ### What it does
 - Reads Instagram DMs from every inbox Unipile exposes: the primary inbox, message requests and partnership
   messages. Messages from the requests inbox carry `isRequest: true`.

@@ -1,0 +1,38 @@
+{
+  "manifestVersion": 1,
+  "slug": "unipile-instagram",
+  "version": "0.1.0",
+  "displayName": "Unipile Instagram",
+  "description": "Answer Instagram direct messages from your agents. Messages reach your inbox through Unipile and replies go back out the same way.",
+  "needs": "A Unipile account with an Instagram account linked, its API key, and a Unipile webhook pointed at this plugin.",
+  "entry": "index.mjs",
+  "scopes": ["inbox:channel", "secrets:own"],
+  "egress": ["api.unipile.com"],
+  "providers": [
+    { "name": "Unipile", "hosts": ["api.unipile.com"] }
+  ],
+  "endpoints": [
+    {
+      "name": "events",
+      "auth": {
+        "scheme": "hmac",
+        "header": "unipile-signature",
+        "version": "v0",
+        "secret": "webhook_secret"
+      }
+    }
+  ],
+  "channels": [
+    { "kind": "instagram", "displayName": "Instagram" }
+  ],
+  "levels": [],
+  "tools": [],
+  "connect": {
+    "kind": "api_key",
+    "fields": [
+      { "key": "api_key", "label": "Unipile API key", "secret": true, "required": true },
+      { "key": "webhook_secret", "label": "Unipile webhook secret", "secret": true, "required": false }
+    ]
+  },
+  "price": { "unit": "flat", "monthlyCents": 100 }
+}

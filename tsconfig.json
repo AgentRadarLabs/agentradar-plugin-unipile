@@ -16,5 +16,6 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "test", "scripts"]
+  "include": ["src", "test", "scripts"],
+  "exclude": ["src/plugin/entry.ts"]
 }

@@ -6,3 +6,5 @@ dist
 *.tgz
 coverage
 core.*
+dist-plugin
+sdk.local
