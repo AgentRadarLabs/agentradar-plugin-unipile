@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.1.0-rc.1 (pre-release, staging review only)
+## 0.1.0-rc.2 (pre-release, staging review only)
+
+Since rc.1 (tagged, never submitted): the webhook secret is a required field, as the toolkit requires for a
+signed endpoint.
 
 First build of the Instagram plugin on Unipile API v2, wired to the AgentRadar community toolkit. Not listed in
 the catalogue: 0.1.0 follows once a pushed DM has reached the plugin on staging.
@@ -16,7 +19,7 @@ the catalogue: 0.1.0 follows once a pushed DM has reached the plugin on staging.
   missing is marked failed, not retried forever.
 
 ### Setup (per Instagram account, in the add-account step)
-- `account_id`: the Unipile account id. `api_key`: the Unipile API key. `webhook_secret`: the secret Unipile shows
+- `account_id`: the Unipile account id. `api_key`: the Unipile API key. `webhook_secret` (required): the secret Unipile shows
   once when you create the webhook (Unipile dashboard, event "new message", the plugin's endpoint address).
 
 ### Build
