@@ -16,6 +16,11 @@ First release: the Instagram channel layer on Unipile API v2. Not yet wired to t
 - Asks Unipile for uncached lists: Unipile caches GETs for up to an hour, which hid new message requests.
 - Sends text replies into an existing chat.
 
+### Message requests
+1. Requests are read-only: the plugin never marks anything seen and never accepts anything by reading.
+2. Replying to a request through the plugin accepts it, as in the Instagram app.
+3. The request list can lag up to an hour on Unipile's side; the plugin asks for fresh copies.
+
 ### Read-only check on message requests (live, on two test accounts owned by the same person)
 - Polling only lists and reads; a test checks it never calls send, start-chat or delete.
 - Reading a chat's messages did not mark them seen: the sender still saw "not seen" after several reads, and
