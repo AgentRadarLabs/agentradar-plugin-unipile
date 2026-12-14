@@ -27,7 +27,28 @@ export interface UnipileEvent {
   accountId: string;
   /** The envelope's `account_provider` (e.g. "INSTAGRAM", "LINKEDIN"), when present as a string. */
   accountProvider?: string;
+  /** The envelope's `account_name`, when present as a string. */
+  accountName?: string;
   payload: unknown;
+}
+
+/** Unipile v2 account event types (developer.unipile.com, webhook event types). */
+export const UNIPILE_ACCOUNT_EVENTS = {
+  added: "account.add",
+  reconnected: "account.reconnect",
+  disconnected: "account.status.disconnected",
+  errored: "account.status.errored",
+  running: "account.status.running",
+} as const;
+
+export type AccountEventKind = keyof typeof UNIPILE_ACCOUNT_EVENTS;
+
+/** An account lifecycle event. `state` is only on added / reconnected, and only when the hosted link carried one. */
+export interface AccountEvent {
+  kind: AccountEventKind;
+  accountId: string;
+  label?: string;
+  state?: string;
 }
 
 /**
@@ -83,7 +104,7 @@ export function parseUnipileEvent(body: string): UnipileEvent | null {
     return null;
   }
   if (typeof json !== "object" || json === null || Array.isArray(json)) return null;
-  const { id, type, account_id: accountId, account_provider: accountProvider, payload } = json as Record<
+  const { id, type, account_id: accountId, account_provider: accountProvider, account_name: accountName, payload } = json as Record<
     string,
     unknown
   >;
@@ -93,7 +114,24 @@ export function parseUnipileEvent(body: string): UnipileEvent | null {
   if (payload === undefined || payload === null) return null;
   const event: UnipileEvent = { id, type, accountId, payload };
   if (typeof accountProvider === "string") event.accountProvider = accountProvider;
+  if (typeof accountName === "string" && accountName !== "") event.accountName = accountName;
   return event;
+}
+
+/**
+ * Map an account event (added, reconnected, status disconnected / errored / running) of an Instagram account.
+ * Null for any other event type or provider. The account is named by the envelope's `account_id`; `state` sits
+ * in the payload.
+ */
+export function accountEventFromEvent(event: UnipileEvent): AccountEvent | null {
+  const kind = (Object.keys(UNIPILE_ACCOUNT_EVENTS) as AccountEventKind[]).find((k) => UNIPILE_ACCOUNT_EVENTS[k] === event.type);
+  if (kind === undefined) return null;
+  if (event.accountProvider !== undefined && event.accountProvider.toLowerCase() !== "instagram") return null;
+  const out: AccountEvent = { kind, accountId: event.accountId };
+  if (event.accountName !== undefined) out.label = event.accountName;
+  const state = (event.payload as { state?: unknown } | null)?.state;
+  if (typeof state === "string" && state !== "") out.state = state;
+  return out;
 }
 
 /**
