@@ -144,6 +144,27 @@ export interface UnipileMessageSent {
   message_id: string | string[] | null;
 }
 
+/** Answer of POST /auth/link: the hosted sign-in page to send the user to. */
+export interface UnipileHostedAuthLink {
+  object: "HostedAuthLink";
+  link: string;
+}
+
+/**
+ * Body of POST /auth/link. With `accountId` the link re-authenticates that existing account (reconnect);
+ * otherwise it links a new account of one of `providers`. `state` comes back in the redirect and in the
+ * account.add / account.reconnect webhook event.
+ */
+export interface CreateAuthLinkInput {
+  providers?: string[];
+  accountId?: string;
+  state?: string;
+  /** Where the user lands after signing in (required by Unipile). */
+  redirectUri: string;
+  /** When the link stops working. */
+  expiresOn: Date;
+}
+
 export interface ListOptions {
   limit?: number;
   offset?: number;
@@ -265,6 +286,25 @@ export class UnipileClient {
     return this.request("POST", `/${encodeURIComponent(accountId)}/chats/send`, {
       body: { text, users_ids: userId },
     });
+  }
+
+  /**
+   * POST /v2/auth/link: a hosted sign-in link. Not account-scoped. Pass `accountId` to reconnect an existing
+   * account, else `providers` (for example ["INSTAGRAM"]). Returns the link; the key never appears in it.
+   */
+  async createAuthLink(input: CreateAuthLinkInput): Promise<UnipileHostedAuthLink> {
+    const body: Record<string, unknown> = {
+      expires_on: input.expiresOn.toISOString(),
+      redirect_uri: input.redirectUri,
+    };
+    if (input.accountId !== undefined) body["account_id"] = input.accountId;
+    else body["providers"] = input.providers ?? [];
+    if (input.state !== undefined) body["state"] = input.state;
+    const res = await this.request<UnipileHostedAuthLink>("POST", "/auth/link", { body });
+    if (!res || typeof res.link !== "string" || res.link === "") {
+      throw new UnipileError("POST /auth/link -> no link in the answer", undefined);
+    }
+    return res;
   }
 
   /** DELETE /v2/{account_id}/chats/{chat_id}/messages/{message_id} (204, no body). */

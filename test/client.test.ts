@@ -240,3 +240,39 @@ describe("retry on 429/503", () => {
   });
 });
 
+
+describe("createAuthLink", () => {
+  const expiresOn = new Date("2026-03-01T10:30:00.000Z");
+  const redirectUri = "https://example.test/done";
+
+  it("posts a new-account link with providers and state, the key only in the header", async () => {
+    const f = mockFetch(200, { object: "HostedAuthLink", link: "https://auth.example.test/s/1" });
+    const r = await clientWith(f).createAuthLink({ providers: ["INSTAGRAM"], state: "st_1", redirectUri, expiresOn });
+    expect(r.link).toBe("https://auth.example.test/s/1");
+    const [url, init] = f.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.unipile.com/v2/auth/link");
+    expect(init!.method).toBe("POST");
+    expect((init!.headers as Record<string, string>)["X-API-KEY"]).toBe(KEY);
+    expect(JSON.parse(String(init!.body))).toEqual({
+      providers: ["INSTAGRAM"], state: "st_1", redirect_uri: redirectUri, expires_on: "2026-03-01T10:30:00.000Z",
+    });
+    expect(String(init!.body)).not.toContain(KEY);
+  });
+
+  it("posts a reconnect link with the account id and no providers", async () => {
+    const f = mockFetch(200, { object: "HostedAuthLink", link: "https://auth.example.test/s/2" });
+    await clientWith(f).createAuthLink({ accountId: "acc_1", state: "st_2", redirectUri, expiresOn });
+    expect(JSON.parse(String(f.mock.calls[0]![1]!.body))).toEqual({
+      account_id: "acc_1", state: "st_2", redirect_uri: redirectUri, expires_on: "2026-03-01T10:30:00.000Z",
+    });
+  });
+
+  it("fails on an answer without a link, and redacts the key from errors", async () => {
+    await expect(clientWith(mockFetch(200, { object: "HostedAuthLink" })).createAuthLink({ providers: ["INSTAGRAM"], redirectUri, expiresOn }))
+      .rejects.toThrow(/no link/);
+    const err = await clientWith(mockFetch(401, { title: `bad key ${KEY}` }))
+      .createAuthLink({ providers: ["INSTAGRAM"], redirectUri, expiresOn }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnipileError);
+    expect((err as Error).message).not.toContain(KEY);
+  });
+});
