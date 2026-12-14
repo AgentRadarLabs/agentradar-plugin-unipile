@@ -4,11 +4,16 @@
  * toolkit (see scripts/bundle-plugin.mjs). The logic lives in adapter.ts, which does not import the toolkit.
  */
 import { defineCommunityPlugin, runLambda } from "@agentradar/plugin-sdk";
-import type { ConnectContext, EndpointContext, OutboxContext, PluginContext, PluginDelivery } from "@agentradar/plugin-sdk";
+import type { ConnectStartInput as HostConnectStartInput, EndpointContext, OutboxContext, PluginContext, PluginDelivery } from "@agentradar/plugin-sdk";
 import manifest from "../../manifest.json" with { type: "json" };
 import { SECRET_API_KEY, SECRET_WEBHOOK_SECRET, clientFetch, handleHostDelivery, runOutbox, startConnect } from "./adapter.js";
-import type { ConnectStartInput, HostAccounts } from "./adapter.js";
+import type { HostAccount, HostAccounts } from "./adapter.js";
 import { UnipileClient } from "../unipile/client.js";
+
+/** The one place a listed account becomes a Unipile account id: channelId is taken as the bound Unipile account id. */
+function toHostAccount(account: { channelId: string }): HostAccount {
+  return { externalAccountId: account.channelId };
+}
 
 /**
  * The company's bound accounts, straight from the toolkit's `ctx.accounts`. `setStatus` is the toolkit's minimal
@@ -17,8 +22,10 @@ import { UnipileClient } from "../unipile/client.js";
 function hostAccounts(ctx: PluginContext): HostAccounts {
   const { accounts } = ctx;
   return {
-    list: async () => accounts.list(),
-    bind: (input) => accounts.bind(input),
+    list: async () => (await accounts.list()).map(toHostAccount),
+    bind: async (input) => {
+      await accounts.bind(input);
+    },
     setStatus: (input) => accounts.setStatus(input),
   };
 }
@@ -31,7 +38,7 @@ async function developerClient(ctx: PluginContext, timeoutMs: number): Promise<U
 }
 
 /** The hosted sign-in link for the Connect button (and Reconnect, when an account id is given). */
-export const connectStart = async (input: ConnectStartInput, ctx: ConnectContext): Promise<{ url: string }> =>
+export const connectStart = async (input: HostConnectStartInput, ctx: PluginContext): Promise<{ url: string }> =>
   startConnect(input, await developerClient(ctx, 9_000), hostAccounts(ctx));
 
 export const plugin = defineCommunityPlugin({

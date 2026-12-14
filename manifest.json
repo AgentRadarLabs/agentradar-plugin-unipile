@@ -8,7 +8,8 @@
   "entry": "index.mjs",
   "scopes": [
     "inbox:channel",
-    "secrets:own"
+    "secrets:own",
+    "accounts:own"
   ],
   "egress": [
     "api.unipile.com"
@@ -23,7 +24,10 @@
   ],
   "endpoints": [
     {
-      "name": "events"
+      "name": "events",
+      "auth": {
+        "header": "unipile-signature"
+      }
     }
   ],
   "channels": [
