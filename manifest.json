@@ -23,13 +23,7 @@
   ],
   "endpoints": [
     {
-      "name": "events",
-      "auth": {
-        "scheme": "hmac",
-        "header": "unipile-signature",
-        "version": "v0",
-        "secret": "UNIPILE_WEBHOOK_SECRET"
-      }
+      "name": "events"
     }
   ],
   "channels": [

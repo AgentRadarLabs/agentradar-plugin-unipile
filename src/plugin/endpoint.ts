@@ -24,7 +24,7 @@ export interface EndpointDelivery {
 
 export interface DeliveryDeps {
   ingest(messages: InboundMessage[], meta: { deliveryId: string; eventId: string }): Promise<void>;
-  /** Unipile webhook secret. When empty or absent the signature check is skipped (the dispatcher authenticated the call). */
+  /** Unipile webhook secret the signature is checked with. When empty or absent the check is skipped (the host does not check it, so the plugin's own entry refuses instead). */
   signingSecret?: string;
   /**
    * Called for an account lifecycle event (added, reconnected, status changes) after its signature is checked. These

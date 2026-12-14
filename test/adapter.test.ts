@@ -79,7 +79,7 @@ function fakeAccounts(ids: string[], bindError?: unknown) {
   const bind = vi.fn(async (_: { externalAccountId: string; label?: string; state?: string }) => {
     if (bindError !== undefined) throw bindError;
   });
-  const setStatus = vi.fn(async (_: { externalAccountId: string; status: "ok" | "needs_reconnect"; message?: string }) => {});
+  const setStatus = vi.fn(async (_: { externalAccountId: string; status: "ok" | "needs_reconnect" }) => {});
   const host: HostAccounts = { list, bind, setStatus };
   return { host, list, bind, setStatus };
 }
@@ -220,7 +220,7 @@ describe("account events", () => {
       const a = fakeAccounts(["acc_new"]);
       await run(event(type), a.host);
       expect(a.setStatus).toHaveBeenCalledTimes(1);
-      expect(a.setStatus.mock.calls[0]![0]).toMatchObject({ externalAccountId: "acc_new", status: "needs_reconnect" });
+      expect(a.setStatus).toHaveBeenCalledWith({ externalAccountId: "acc_new", status: "needs_reconnect" });
     }
     for (const type of ["account.status.running", "account.reconnect"]) {
       const a = fakeAccounts(["acc_new"]);
@@ -384,17 +384,17 @@ describe("startConnect", () => {
 
   it("makes a new-account link for Instagram with the server's state, and returns its url", async () => {
     const { client, calls } = clientWith(link);
-    const out = await startConnect({ state: "st_1" }, client, OUT_ACCOUNTS, () => NOW_D);
+    const out = await startConnect({ state: "st_1", redirectUri: "https://example.test/back" }, client, OUT_ACCOUNTS, () => NOW_D);
     expect(out).toEqual({ url: "https://auth.example.test/s/1" });
     expect(calls[0]!.url).toBe("https://api.unipile.com/v2/auth/link");
     expect(calls[0]!.auth).toBe(KEY);
-    expect(JSON.parse(calls[0]!.body)).toMatchObject({ providers: ["INSTAGRAM"], state: "st_1", expires_on: "2026-03-01T10:30:00.000Z" });
+    expect(JSON.parse(calls[0]!.body)).toMatchObject({ providers: ["INSTAGRAM"], state: "st_1", redirect_uri: "https://example.test/back", expires_on: "2026-03-01T10:30:00.000Z" });
     expect(JSON.parse(calls[0]!.body)).not.toHaveProperty("account_id");
   });
 
   it("reconnects a bound account with the same call and its account id", async () => {
     const { client, calls } = clientWith(link);
-    await startConnect({ state: "st_2", externalAccountId: "acc_1", redirectUri: "https://example.test/back" }, client, OUT_ACCOUNTS, () => NOW_D);
+    await startConnect({ state: "st_2", reconnectAccountId: "acc_1", redirectUri: "https://example.test/back" }, client, OUT_ACCOUNTS, () => NOW_D);
     const sent = JSON.parse(calls[0]!.body);
     expect(sent).toMatchObject({ account_id: "acc_1", state: "st_2", redirect_uri: "https://example.test/back" });
     expect(sent).not.toHaveProperty("providers");
@@ -402,9 +402,9 @@ describe("startConnect", () => {
 
   it("refuses a reconnect of an account that is not bound, and fails without the developer key", async () => {
     const { client, calls } = clientWith(link);
-    await expect(startConnect({ state: "s", externalAccountId: "acc_other" }, client, OUT_ACCOUNTS)).rejects.toThrow(/not connected/);
+    await expect(startConnect({ state: "s", redirectUri: "https://example.test/back", reconnectAccountId: "acc_other" }, client, OUT_ACCOUNTS)).rejects.toThrow(/not connected/);
     expect(calls).toHaveLength(0);
-    await expect(startConnect({ state: "s" }, undefined, OUT_ACCOUNTS)).rejects.toThrow(/UNIPILE_API_KEY/);
+    await expect(startConnect({ state: "s", redirectUri: "https://example.test/back" }, undefined, OUT_ACCOUNTS)).rejects.toThrow(/UNIPILE_API_KEY/);
   });
 });
 

@@ -18,7 +18,7 @@ A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox
 The plugin developer (not the customer) sets two secrets once, declared in `manifest.json` under `developerSecrets`:
 
 - `UNIPILE_API_KEY`: the Unipile API key, used for every call (sending replies and creating sign-in links).
-- `UNIPILE_WEBHOOK_SECRET`: the signing secret of the Unipile webhook, used to check the `unipile-signature` header. Create the webhook in the Unipile dashboard for the events `message.new`, `account.add`, `account.reconnect` and `account.status.*`, pointed at the plugin's single events endpoint.
+- `UNIPILE_WEBHOOK_SECRET`: the signing secret of the Unipile webhook, used by the plugin to check the `unipile-signature` header (AgentRadar only routes the request and hands the plugin the raw body and headers; it does not check the signature, and the plugin refuses every delivery while this secret is missing). Create the webhook in the Unipile dashboard for the events `message.new`, `account.add`, `account.reconnect` and `account.status.*`, pointed at the plugin's single events endpoint.
 
 A customer taps Connect and signs in to Instagram on Unipile's hosted page; Reconnect does the same for an account that needs it. The customer never enters a key, an account id or a secret. When Unipile reports the new account (`account.add`, with the `state` AgentRadar issued for the install), the plugin binds it to the customer's company; an account that Unipile reports as disconnected or errored shows "Needs reconnect".
 

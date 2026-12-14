@@ -109,7 +109,7 @@ export interface HostAccount {
 export interface HostAccounts {
   list(): Promise<HostAccount[]>;
   bind(input: { externalAccountId: string; label?: string; state?: string }): Promise<void>;
-  setStatus(input: { externalAccountId: string; status: "ok" | "needs_reconnect"; message?: string }): Promise<void>;
+  setStatus(input: { externalAccountId: string; status: "ok" | "needs_reconnect" }): Promise<void>;
 }
 
 /** True when `bind` was refused because the id is already bound to another company (an error with `status` 409). */
@@ -150,8 +150,7 @@ export async function handleAccountEvent(event: AccountEvent, wiring: Pick<Endpo
   }
   if (!(await accounts.list()).some((a) => a.externalAccountId === externalAccountId)) return;
   if (event.kind === "disconnected" || event.kind === "errored") {
-    const message = event.kind === "disconnected" ? "Instagram needs you to sign in again" : "Instagram had a problem, reconnect if it stays";
-    await accounts.setStatus({ externalAccountId, status: "needs_reconnect", message });
+    await accounts.setStatus({ externalAccountId, status: "needs_reconnect" });
   } else {
     await accounts.setStatus({ externalAccountId, status: "ok" });
   }
@@ -261,21 +260,20 @@ function reason(text: string | undefined): string {
   return (t === "" ? "send failed" : t).slice(0, MAX_REASON);
 }
 
-/** Where the user lands after signing in on the hosted page. UNVERIFIED: the platform has not given a return address. */
-export const HOSTED_AUTH_REDIRECT_URI = "https://agentradar.com/";
 /** How long a hosted sign-in link works. */
 const AUTH_LINK_TTL_MS = 30 * 60 * 1000;
 
 export interface ConnectStartInput {
   /** The value the server issued for this install; Unipile echoes it in the account-added event. */
   state: string;
+  /** Where the user lands after signing in on the hosted page; passed by the server and used as given. */
+  redirectUri: string;
   /** Set to reconnect that account instead of adding a new one. */
-  externalAccountId?: string | undefined;
-  redirectUri?: string | undefined;
+  reconnectAccountId?: string | undefined;
 }
 
 /**
- * Make the hosted Instagram sign-in link. With `externalAccountId` it is a reconnect of that account, which must be
+ * Make the hosted Instagram sign-in link. With `reconnectAccountId` it is a reconnect of that account, which must be
  * one of the company's bound accounts (no link is made for anyone else's account). Throws when the Unipile key is not
  * set. `client` is built from the developer's key.
  */
@@ -288,14 +286,14 @@ export async function startConnect(
   if (client === undefined) throw new Error(`the plugin has no Unipile key (${SECRET_API_KEY})`);
   const common = {
     state: input.state,
-    redirectUri: input.redirectUri ?? HOSTED_AUTH_REDIRECT_URI,
+    redirectUri: input.redirectUri,
     expiresOn: new Date(now().getTime() + AUTH_LINK_TTL_MS),
   };
-  if (input.externalAccountId === undefined) {
+  if (input.reconnectAccountId === undefined) {
     return { url: (await client.createAuthLink({ ...common, providers: ["INSTAGRAM"] })).link };
   }
-  if (!(await accounts.list()).some((a) => a.externalAccountId === input.externalAccountId)) {
+  if (!(await accounts.list()).some((a) => a.externalAccountId === input.reconnectAccountId)) {
     throw new Error("this account is not connected to this company");
   }
-  return { url: (await client.createAuthLink({ ...common, accountId: input.externalAccountId })).link };
+  return { url: (await client.createAuthLink({ ...common, accountId: input.reconnectAccountId })).link };
 }

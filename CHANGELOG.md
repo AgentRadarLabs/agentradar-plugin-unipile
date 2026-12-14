@@ -6,16 +6,19 @@ The plugin now runs on the developer's own Unipile key. The customer no longer p
 webhook secret: they tap Connect and sign in to Instagram.
 - Developer secrets (set once by the plugin developer): `UNIPILE_API_KEY` and `UNIPILE_WEBHOOK_SECRET`. The three
   per-account connect fields (`api_key`, `account_id`, `webhook_secret`) are gone; connect kind is `hosted_link`.
-- Hosted sign-in: `connect.start({ state, externalAccountId? })` creates a Unipile v2 hosted auth link
-  (`POST /v2/auth/link`, providers `["INSTAGRAM"]`, the server's `state`) and returns its URL. With
-  `externalAccountId` it is a reconnect of that account (only one the company has bound).
+- Hosted sign-in: `connect.start({ state, redirectUri, reconnectAccountId? })` creates a Unipile v2 hosted auth link
+  (`POST /v2/auth/link`, providers `["INSTAGRAM"]`, the server's `state`, and the server's `redirectUri` as given)
+  and returns its URL. With `reconnectAccountId` it is a reconnect of that account (only one the company has bound).
 - Accounts: Unipile's `account.add` event carries the `state`; the plugin binds the new account with it
-  (`accounts.bind`). A bind refused because another company holds the id is logged and dropped. Account ids for
+  (`accounts.bind`). A bind refused (status 409, another company holds the id) is logged and dropped. Account ids for
   messages and replies come from `accounts.list()`; events for accounts that are not bound are skipped.
 - Account status: `account.status.disconnected` and `account.status.errored` show "Needs reconnect";
   `account.status.running` and `account.reconnect` clear it.
-- Signature check: every delivery (messages and account events) is verified with `UNIPILE_WEBHOOK_SECRET`; a
-  delivery is refused when that secret is not set.
+- Events: one `events` endpoint per listing. The host routes an event by its signed, single-use `state` (30-minute
+  lifetime) to the install it was issued for, or by its account id to the install that owns it, and drops anything
+  else. The manifest endpoint has no `auth` block: the host does not check `unipile-signature`.
+- Signature check: the plugin checks `unipile-signature` itself, on every delivery (messages and account events),
+  with `UNIPILE_WEBHOOK_SECRET`; a delivery is refused when that secret is not set.
 - Client: `createAuthLink`. The key stays in the `X-API-KEY` header and is redacted from errors.
 - Message send and receive logic is unchanged. The Unipile account id is the channel id.
 

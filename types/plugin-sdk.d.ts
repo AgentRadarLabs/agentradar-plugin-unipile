@@ -62,16 +62,15 @@ declare module "@agentradar/plugin-sdk" {
   export type PluginBoundAccount = { externalAccountId: string; label?: string | undefined };
 
   /**
-   * The accounts bound to the install's company. `bind` rejects with an error carrying a numeric `status`
-   * (409: that id is already bound to another company). `state` is the value the server issued for the install
-   * and the provider echoed back in its account-added event.
+   * The accounts bound to the install's company. `bind` is refused with an error carrying `status` 409 and a plain
+   * reason (for example that id is already bound to another company). `state` is the value the server issued for
+   * the install (signed, single use, 30 minutes) and the provider echoed back in its account-added event.
    */
   export type PluginAccounts = {
     bind(input: { externalAccountId: string; label?: string | undefined; state?: string | undefined }): Promise<void>;
     unbind(input: { externalAccountId: string }): Promise<void>;
     list(): Promise<PluginBoundAccount[]>;
-    // Not in the platform's host shape: a minimal "Needs reconnect" surface, to be confirmed.
-    setStatus(input: { externalAccountId: string; status: "ok" | "needs_reconnect"; message?: string | undefined }): Promise<void>;
+    setStatus(input: { externalAccountId: string; status: "ok" | "needs_reconnect" }): Promise<void>;
   };
 
   /** The developer's own secrets, declared in the manifest's `developerSecrets`. Undefined when no value is set. */
@@ -98,10 +97,13 @@ declare module "@agentradar/plugin-sdk" {
 
   export type ConnectContext = PluginContext;
 
-  // PENDING CONFIRMATION by the platform: the shape of the hosted-link connect handler is not final.
+  /**
+   * The handler for the manifest's `connect: { kind: "hosted_link" }`. The server creates `state` when a customer
+   * taps Connect and passes `redirectUri`. `reconnectAccountId` is set (to a bound account) for a reconnect.
+   */
   export type ConnectHandler = {
     start(
-      input: { state: string; externalAccountId?: string | undefined; redirectUri?: string | undefined },
+      input: { state: string; redirectUri: string; reconnectAccountId?: string | undefined },
       ctx: ConnectContext,
     ): Promise<{ url: string }>;
   };
