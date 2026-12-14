@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0
+
+The plugin now runs on the developer's own Unipile key. The customer no longer pastes a key, an account id or a
+webhook secret: they tap Connect and sign in to Instagram.
+- Developer secrets (set once by the plugin developer): `UNIPILE_API_KEY` and `UNIPILE_WEBHOOK_SECRET`. The three
+  per-account connect fields (`api_key`, `account_id`, `webhook_secret`) are gone; connect kind is `hosted_link`.
+- Hosted sign-in: `connect.start({ state, externalAccountId? })` creates a Unipile v2 hosted auth link
+  (`POST /v2/auth/link`, providers `["INSTAGRAM"]`, the server's `state`) and returns its URL. With
+  `externalAccountId` it is a reconnect of that account (only one the company has bound).
+- Accounts: Unipile's `account.add` event carries the `state`; the plugin binds the new account with it
+  (`accounts.bind`). A bind refused because another company holds the id is logged and dropped. Account ids for
+  messages and replies come from `accounts.list()`; events for accounts that are not bound are skipped.
+- Account status: `account.status.disconnected` and `account.status.errored` show "Needs reconnect";
+  `account.status.running` and `account.reconnect` clear it.
+- Signature check: every delivery (messages and account events) is verified with `UNIPILE_WEBHOOK_SECRET`; a
+  delivery is refused when that secret is not set.
+- Client: `createAuthLink`. The key stays in the `X-API-KEY` header and is redacted from errors.
+- Message send and receive logic is unchanged. The Unipile account id is the channel id.
+
 ## 0.1.0
 
 The first stable release, for install on AgentRadar staging. The code is the same as 0.1.0-rc.2; AgentRadar installs
