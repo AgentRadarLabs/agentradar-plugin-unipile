@@ -170,3 +170,27 @@ describe("handleUnipileDelivery", () => {
     await expect(handleUnipileDelivery(delivery(envelope()), { ingest })).rejects.toThrow("inbox down");
   });
 });
+
+describe("handleUnipileDelivery account events", () => {
+  const accountBody = (type: string) => envelope({ type, account_provider: "INSTAGRAM", payload: { state: "st_1" } });
+
+  it("hands an account event to onAccountEvent after the signature check, skipping resolveAccount", async () => {
+    const onAccountEvent = vi.fn(async () => {});
+    const resolveAccount = vi.fn(async () => null);
+    const { ingest, deps: d } = deps({ signingSecret: SECRET, now: NOW, onAccountEvent, resolveAccount });
+    const body = accountBody("account.add");
+    const out = await handleUnipileDelivery(delivery(body, { headers: { "unipile-signature": sign(body) } }), d as never);
+    expect(out).toEqual({ status: "account-event", kind: "added" });
+    expect(onAccountEvent).toHaveBeenCalledWith({ kind: "added", accountId: "acc_1", state: "st_1" });
+    expect(resolveAccount).not.toHaveBeenCalled();
+    expect(ingest).not.toHaveBeenCalled();
+  });
+
+  it("throws on a bad signature without calling onAccountEvent", async () => {
+    const onAccountEvent = vi.fn(async () => {});
+    const { deps: d } = deps({ signingSecret: SECRET, now: NOW, onAccountEvent });
+    const body = accountBody("account.status.errored");
+    await expect(handleUnipileDelivery(delivery(body, { headers: { "unipile-signature": sign(body, "nope") } }), d as never)).rejects.toThrow(/signature/);
+    expect(onAccountEvent).not.toHaveBeenCalled();
+  });
+});

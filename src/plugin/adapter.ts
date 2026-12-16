@@ -6,6 +6,7 @@
 import { handleUnipileDelivery } from "./endpoint.js";
 import type { DeliveryOutcome } from "./endpoint.js";
 import { sendOutbound } from "../channel/instagram.js";
+import type { AccountEvent } from "../channel/webhook.js";
 import type { InboundMessage, SendResult } from "../channel/types.js";
 import type { UnipileClient } from "../unipile/client.js";
 
@@ -90,73 +91,101 @@ export function toIngestInput(m: InboundMessage, channelId: string = m.accountId
   return input;
 }
 
-/** One account of this install, as the host lists it. `fields` holds only the non-secret connect fields. */
+/** The developer secrets the manifest declares. */
+export const SECRET_API_KEY = "UNIPILE_API_KEY";
+export const SECRET_WEBHOOK_SECRET = "UNIPILE_WEBHOOK_SECRET";
+
+/** One Unipile account bound to this install's company, as the host lists it. */
 export interface HostAccount {
-  channelId: string;
-  fields: Record<string, string>;
+  externalAccountId: string;
+  label?: string | undefined;
 }
 
 /**
- * The install's accounts and their stored keys. `list` is the host's `accounts.list()`; `key` is its
- * `secrets.get(key, { account: channelId })` (one declared field of one account; undefined when not set).
- * `fields.account_id` is the Unipile account id.
+ * The company's bound accounts. `list` is the host's `accounts.list()`, `bind` its `accounts.bind` (`state` is the
+ * value the server issued for the install, echoed by Unipile in the account-added event), `setStatus` the host's
+ * "Needs reconnect" surface. The channel id the inbox and outbox use for an account is its Unipile account id.
  */
 export interface HostAccounts {
   list(): Promise<HostAccount[]>;
-  key(channelId: string, key: string): Promise<string | undefined>;
+  bind(input: { externalAccountId: string; label?: string; state?: string }): Promise<void>;
+  setStatus(input: { externalAccountId: string; status: "ok" | "needs_reconnect" }): Promise<void>;
 }
 
-/**
- * Run one stored-key lookup and turn "no value set" into undefined. The host answers 404 for a field the account
- * has no value for; that is told apart structurally (an error carrying `status === 404`), so no toolkit class is
- * needed here. Every other failure (403 not yours or undeclared, 502 unreadable, a network error) is rethrown.
- */
-export async function keyOrUndefined(get: () => Promise<string>): Promise<string | undefined> {
-  try {
-    return await get();
-  } catch (err) {
-    if (typeof err === "object" && err !== null && (err as { status?: unknown }).status === 404) return undefined;
-    throw err;
-  }
+/** True when `bind` was refused because the id is already bound to another company (an error with `status` 409). */
+export function isBindRefused(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { status?: unknown }).status === 409;
 }
 
 export interface EndpointWiring {
   ingest(input: HostIngestInput): Promise<HostIngestResult>;
   accounts: HostAccounts;
+  /** The developer's Unipile webhook secret (UNIPILE_WEBHOOK_SECRET). Without it every delivery is refused. */
+  webhookSecret: string | undefined;
   warn?(message: string): Promise<void>;
   now?: () => Date;
 }
 
-function unipileAccountId(a: HostAccount): string | undefined {
-  const id = a.fields["account_id"];
-  return typeof id === "string" && id !== "" ? id : undefined;
+/**
+ * Handle one account lifecycle event. Added with a `state`: bind the account to the install's company with it, or, when it is already bound (a
+ * redelivery or a second sign-in), mark it working; a refusal because another company holds the id is logged and dropped, a retry cannot help). Added without a
+ * `state`: nothing to bind with, skipped with a warning. Disconnected or errored: the account shows "Needs
+ * reconnect"; running and reconnected clear it. Status changes only touch accounts that are bound.
+ */
+export async function handleAccountEvent(event: AccountEvent, wiring: Pick<EndpointWiring, "accounts" | "warn">): Promise<void> {
+  const { accounts, warn } = wiring;
+  const externalAccountId = event.accountId;
+  if (event.kind === "added") {
+    if (event.state === undefined) {
+      await warn?.("a Unipile account was added without a state value; not bound");
+      return;
+    }
+    // Already bound to this company: a redelivered event (its single-use state is spent) or a fresh sign-in of the
+    // same account through Connect. Either way it works now, so clear any "Needs reconnect" instead of binding again.
+    if ((await accounts.list()).some((a) => a.externalAccountId === externalAccountId)) {
+      await accounts.setStatus({ externalAccountId, status: "ok" });
+      return;
+    }
+    try {
+      await accounts.bind({ externalAccountId, ...(event.label !== undefined ? { label: event.label } : {}), state: event.state });
+    } catch (err) {
+      if (!isBindRefused(err)) throw err;
+      await warn?.("a Unipile account could not be bound: it is already bound to another company");
+    }
+    return;
+  }
+  if (!(await accounts.list()).some((a) => a.externalAccountId === externalAccountId)) return;
+  if (event.kind === "disconnected" || event.kind === "errored") {
+    await accounts.setStatus({ externalAccountId, status: "needs_reconnect" });
+  } else {
+    await accounts.setStatus({ externalAccountId, status: "ok" });
+  }
 }
 
 /**
- * Run one pushed delivery through the plugin's handler and into the host inbox. The Unipile account named by the
- * event is matched to one of the install's accounts (by its account_id field); the message is ingested under that
- * account's channel id and the signature is checked with that account's webhook_secret when it has one. An event
- * for an account this install does not have is logged and dropped, not an error. Throws when the delivery should
- * fail (bad signature, not an event, host errors).
+ * Run one pushed delivery through the plugin's handler and into the host inbox. The signature is checked with the
+ * developer's webhook secret (a delivery is refused when it is not set). A message is ingested under the Unipile
+ * account id as channel id, only when that account is bound to the company; an event for any other account is
+ * logged and dropped, not an error. Account events bind or flag accounts (see handleAccountEvent). Throws when the
+ * delivery should fail (bad signature, not an event, host errors).
  */
 export async function handleHostDelivery(d: HostDelivery, wiring: EndpointWiring): Promise<DeliveryOutcome> {
-  const channels = new Map<string, string>();
-  const outcome = await handleUnipileDelivery(toEndpointDelivery(d), {
+  const signingSecret = wiring.webhookSecret;
+  if (signingSecret === undefined || signingSecret === "") throw new Error(`${SECRET_WEBHOOK_SECRET} is not set for this plugin`);
+  return handleUnipileDelivery(toEndpointDelivery(d), {
     ...(wiring.now ? { now: wiring.now } : {}),
+    signingSecret,
+    onAccountEvent: (event) => handleAccountEvent(event, wiring),
     async resolveAccount(unipileId) {
-      const account = (await wiring.accounts.list()).find((a) => unipileAccountId(a) === unipileId);
-      if (!account) {
-        await wiring.warn?.("a Unipile event came for an account that is not added to this install; skipped");
+      if (!(await wiring.accounts.list()).some((a) => a.externalAccountId === unipileId)) {
+        await wiring.warn?.("a Unipile event came for an account that is not bound to this company; skipped");
         return null;
       }
-      channels.set(unipileId, account.channelId);
-      return { signingSecret: await wiring.accounts.key(account.channelId, "webhook_secret") };
+      return { signingSecret };
     },
     async ingest(messages) {
       for (const m of messages) {
-        const channelId = channels.get(m.accountId);
-        if (channelId === undefined) throw new Error("no host account for the message");
-        const result = await wiring.ingest(toIngestInput(m, channelId));
+        const result = await wiring.ingest(toIngestInput(m));
         if (result.ingested === false && wiring.warn) {
           // The host's own rules refused it (for example an unknown channel): a retry cannot help, so log it only.
           await wiring.warn(`inbox refused a message: ${result.reason ?? "no reason given"}`);
@@ -164,7 +193,6 @@ export async function handleHostDelivery(d: HostDelivery, wiring: EndpointWiring
       }
     },
   });
-  return outcome;
 }
 
 /** A `fetch` for UnipileClient that goes through the host's checked fetch (which takes the address as a string). */
@@ -185,37 +213,29 @@ export interface OutboxRunResult {
 }
 
 /**
- * Pull waiting replies, send each with Unipile and acknowledge. A reply's channel id is the host's id for one of
- * the install's accounts: that account gives the Unipile account id (its account_id field) and the API key
- * (`accounts.key(channelId, "api_key")`); `clientFor` builds a client for a key, once per channel per run. The
- * thread key is the Unipile chat id (see toIngestInput). A reply that cannot be sent (no such account, no key, no
- * thread, a Unipile error) is acknowledged as failed with a short reason, never thrown. Only the text is sent
- * (attachments are not supported yet). Up to 5 pages of 20 per run.
+ * Pull waiting replies, send each with Unipile and acknowledge. A reply's channel id is the Unipile account id; it
+ * must be one of the company's bound accounts. `client` is built from the developer's key (undefined when the key is
+ * not set: nothing is pulled, so replies stay queued). The thread key is the Unipile chat id (see toIngestInput). A
+ * reply that cannot be sent (account not bound, no thread, a Unipile error) is acknowledged as failed with a short
+ * reason, never thrown. Only the text is sent (attachments are not supported yet). Up to 5 pages of 20 per run.
  */
 export async function runOutbox(
   outbox: HostOutbox,
-  accounts: HostAccounts,
-  clientFor: (apiKey: string) => UnipileClient,
+  accounts: Pick<HostAccounts, "list">,
+  client: UnipileClient | undefined,
+  warn?: (message: string) => Promise<void>,
 ): Promise<OutboxRunResult> {
   const totals: OutboxRunResult = { sent: 0, failed: 0 };
-  let known: HostAccount[] | undefined;
-  const senders = new Map<string, { accountId: string; client: UnipileClient } | { error: string }>();
+  // Without the key nothing can be sent: leave every reply queued for when the key is set, rather than fail it.
+  if (client === undefined) {
+    await warn?.(`${SECRET_API_KEY} is not set: replies stay queued until it is`);
+    return totals;
+  }
+  let bound: Set<string> | undefined;
 
-  async function senderFor(channelId: string) {
-    const cached = senders.get(channelId);
-    if (cached) return cached;
-    known ??= await accounts.list();
-    const account = known.find((a) => a.channelId === channelId);
-    const accountId = account && unipileAccountId(account);
-    let entry: { accountId: string; client: UnipileClient } | { error: string };
-    if (!account || !accountId) {
-      entry = { error: "this account is not set up in the plugin" };
-    } else {
-      const apiKey = await accounts.key(channelId, "api_key");
-      entry = apiKey ? { accountId, client: clientFor(apiKey) } : { error: "the Unipile API key is missing for this account" };
-    }
-    senders.set(channelId, entry);
-    return entry;
+  async function isBound(channelId: string): Promise<boolean> {
+    bound ??= new Set((await accounts.list()).map((a) => a.externalAccountId));
+    return bound.has(channelId);
   }
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -224,7 +244,7 @@ export async function runOutbox(
     const ids: string[] = [];
     const failed: Array<{ id: string; reason: string }> = [];
     for (const item of items) {
-      const result = await sendItem(senderFor, item);
+      const result = await sendItem(client, isBound, item);
       if (result.ok) ids.push(item.id);
       else failed.push({ id: item.id, reason: reason(result.error) });
     }
@@ -237,16 +257,54 @@ export async function runOutbox(
 }
 
 async function sendItem(
-  senderFor: (channelId: string) => Promise<{ accountId: string; client: UnipileClient } | { error: string }>,
+  client: UnipileClient,
+  isBound: (channelId: string) => Promise<boolean>,
   item: HostOutboxItem,
 ): Promise<SendResult> {
   if (item.threadKey === undefined || item.threadKey === "") return { id: item.id, ok: false, error: "no thread to reply in" };
-  const sender = await senderFor(item.channelId);
-  if ("error" in sender) return { id: item.id, ok: false, error: sender.error };
-  return sendOutbound(sender.client, { id: item.id, accountId: sender.accountId, threadId: item.threadKey, text: item.text });
+  if (!(await isBound(item.channelId))) return { id: item.id, ok: false, error: "this account is not connected" };
+  return sendOutbound(client, { id: item.id, accountId: item.channelId, threadId: item.threadKey, text: item.text });
 }
 
 function reason(text: string | undefined): string {
   const t = (text ?? "").trim();
   return (t === "" ? "send failed" : t).slice(0, MAX_REASON);
+}
+
+/** How long a hosted sign-in link works. */
+const AUTH_LINK_TTL_MS = 30 * 60 * 1000;
+
+export interface ConnectStartInput {
+  /** The value the server issued for this install; Unipile echoes it in the account-added event. */
+  state: string;
+  /** Where the user lands after signing in on the hosted page; passed by the server and used as given. */
+  redirectUri: string;
+  /** Set to reconnect that account instead of adding a new one. */
+  reconnectAccountId?: string | undefined;
+}
+
+/**
+ * Make the hosted Instagram sign-in link. With `reconnectAccountId` it is a reconnect of that account, which must be
+ * one of the company's bound accounts (no link is made for anyone else's account). Throws when the Unipile key is not
+ * set. `client` is built from the developer's key.
+ */
+export async function startConnect(
+  input: ConnectStartInput,
+  client: UnipileClient | undefined,
+  accounts: Pick<HostAccounts, "list">,
+  now: () => Date = () => new Date(),
+): Promise<{ url: string }> {
+  if (client === undefined) throw new Error(`the plugin has no Unipile key (${SECRET_API_KEY})`);
+  const common = {
+    state: input.state,
+    redirectUri: input.redirectUri,
+    expiresOn: new Date(now().getTime() + AUTH_LINK_TTL_MS),
+  };
+  if (input.reconnectAccountId === undefined) {
+    return { url: (await client.createAuthLink({ ...common, providers: ["instagram"] })).link };
+  }
+  if (!(await accounts.list()).some((a) => a.externalAccountId === input.reconnectAccountId)) {
+    throw new Error("this account is not connected to this company");
+  }
+  return { url: (await client.createAuthLink({ ...common, accountId: input.reconnectAccountId })).link };
 }

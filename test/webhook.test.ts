@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { inboundFromMessageNew, parseUnipileEvent, verifyUnipileSignature } from "../src/channel/webhook.js";
+import { accountEventFromEvent, inboundFromMessageNew, parseUnipileEvent, verifyUnipileSignature } from "../src/channel/webhook.js";
 import type { UnipileMessage } from "../src/index.js";
 
 const SECRET = "whsec_test_secret";
@@ -127,6 +127,10 @@ describe("parseUnipileEvent", () => {
     expect(parseUnipileEvent(JSON.stringify({ type: "message.new", account_id: "a", payload: {} }))).toBeNull();
     expect(parseUnipileEvent(JSON.stringify({ id: "e", account_id: "a", payload: {} }))).toBeNull();
     expect(parseUnipileEvent(JSON.stringify({ id: "e", type: "message.new", payload: {} }))).toBeNull();
+  });
+
+  it("takes an account event with no payload as an empty one, and refuses any other event without one", () => {
+    expect(parseUnipileEvent(JSON.stringify({ id: "e", type: "account.status.disconnected", account_id: "a" }))?.payload).toEqual({});
     expect(parseUnipileEvent(JSON.stringify({ id: "e", type: "message.new", account_id: "a" }))).toBeNull();
   });
 });
@@ -189,5 +193,27 @@ describe("inboundFromMessageNew", () => {
     expect(mk("INSTAGRAM")?.externalId).toBe("m1");
     expect(mk("instagram")?.externalId).toBe("m1");
     expect(mk(undefined)?.externalId).toBe("m1");
+  });
+});
+
+describe("accountEventFromEvent", () => {
+  const ev = (type: string, payload: unknown, over: Record<string, unknown> = {}) =>
+    parseUnipileEvent(JSON.stringify({ id: "e", type, account_id: "acc_1", account_provider: "INSTAGRAM", account_name: "shop", payload, ...over }))!;
+
+  it("maps the account event types, taking the id and name from the envelope and the state from the payload", () => {
+    expect(accountEventFromEvent(ev("account.add", { account: { id: "acc_1" }, state: "st_1" }))).toEqual({ kind: "added", accountId: "acc_1", label: "shop", state: "st_1" });
+    expect(accountEventFromEvent(ev("account.reconnect", {}))).toEqual({ kind: "reconnected", accountId: "acc_1", label: "shop" });
+    expect(accountEventFromEvent(ev("account.status.disconnected", { timestamp: "t" }))?.kind).toBe("disconnected");
+    expect(accountEventFromEvent(ev("account.status.errored", { timestamp: "t", reason: "provider" }))?.kind).toBe("errored");
+    expect(accountEventFromEvent(ev("account.status.running", { timestamp: "t" }))?.kind).toBe("running");
+  });
+  it("leaves out an empty state and a missing name", () => {
+    const out = accountEventFromEvent(ev("account.add", { state: "" }, { account_name: undefined }));
+    expect(out).toEqual({ kind: "added", accountId: "acc_1" });
+  });
+  it("is null for other event types and for another provider, and keeps an absent provider", () => {
+    expect(accountEventFromEvent(ev("message.new", {}))).toBeNull();
+    expect(accountEventFromEvent(ev("account.add", {}, { account_provider: "LINKEDIN" }))).toBeNull();
+    expect(accountEventFromEvent(ev("account.add", {}, { account_provider: undefined }))?.kind).toBe("added");
   });
 });

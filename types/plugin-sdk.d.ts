@@ -58,14 +58,24 @@ declare module "@agentradar/plugin-sdk" {
     fetch(url: string, init?: RequestInit): Promise<Response>;
   };
 
-  /** The install's accounts (non-secret connect fields only). */
+  /** One live account of the install: its channel id and its non-secret connect fields. */
+  export type PluginBoundAccount = { channelId: string; fields: Record<string, string> };
+
+  /**
+   * The accounts bound to the install's company. `bind` is refused with an error carrying `status` 409 and a plain
+   * reason (for example that id is already bound to another company). `state` is the value the server issued for
+   * the install (signed, single use, 30 minutes) and the provider echoed back in its account-added event.
+   */
   export type PluginAccounts = {
-    list(): Promise<Array<{ channelId: string; fields: Record<string, string> }>>;
+    bind(input: { externalAccountId: string; label?: string | undefined; state?: string | undefined }): Promise<{ created: boolean }>;
+    unbind(input: { externalAccountId: string }): Promise<{ removed: number }>;
+    list(): Promise<PluginBoundAccount[]>;
+    setStatus(input: { externalAccountId: string; status: "ok" | "needs_reconnect" }): Promise<void>;
   };
 
-  /** One stored secret field of one account. Rejects with an error carrying a numeric `status` (404: no value set). */
-  export type PluginSecrets = {
-    get(key: string, opts: { account: string }): Promise<string>;
+  /** The developer's own secrets, declared in the manifest's `developerSecrets`. An empty string when no value is set. */
+  export type PluginDeveloperSecrets = {
+    get(key: string): Promise<string>;
   };
 
   export type PluginContext = {
@@ -75,18 +85,31 @@ declare module "@agentradar/plugin-sdk" {
     readonly invocationId: string;
     readonly installId: string;
     readonly http: PluginHttp;
+    readonly accounts: PluginAccounts;
+    readonly developerSecrets: PluginDeveloperSecrets;
   };
 
   export type EndpointContext = PluginContext & {
     readonly delivery: { readonly id: string };
-    readonly accounts: PluginAccounts;
-    readonly secrets: PluginSecrets;
   };
 
-  export type OutboxContext = PluginContext & {
-    readonly accounts: PluginAccounts;
-    readonly secrets: PluginSecrets;
+  export type OutboxContext = PluginContext;
+
+  /**
+   * What the connect handler is given when a customer taps Connect. The server creates `state` and passes
+   * `redirectUri`. `reconnectAccountId` is set (to a bound account) for a reconnect.
+   */
+  export type ConnectStartInput = {
+    readonly state: string;
+    readonly redirectUri: string;
+    readonly reconnectAccountId?: string;
   };
+
+  /** The handler for the manifest's `connect: { kind: "hosted_link" }`: returns the sign-in address. */
+  export type ConnectStartHandler = (
+    input: ConnectStartInput,
+    ctx: PluginContext,
+  ) => { url: string } | Promise<{ url: string }>;
 
   export type EndpointHandler = (delivery: PluginDelivery, ctx: EndpointContext) => void | Promise<void>;
   export type OutboxHandler = (ctx: OutboxContext) => void | Promise<void>;
@@ -95,12 +118,14 @@ declare module "@agentradar/plugin-sdk" {
     manifest: unknown;
     endpoints: Record<string, EndpointHandler>;
     outbox?: OutboxHandler;
+    connect?: { start: ConnectStartHandler };
   };
 
   export type ChannelPlugin = {
     readonly manifest: unknown;
     readonly endpoints: Readonly<Record<string, EndpointHandler>>;
     readonly outbox: OutboxHandler | null;
+    readonly connect: { readonly start: ConnectStartHandler } | null;
   };
 
   export type LambdaContextLike = { getRemainingTimeInMillis?: () => number };
