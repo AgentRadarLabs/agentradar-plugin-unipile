@@ -203,7 +203,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): UnipileConf
   return { apiKey };
 }
 
-/** Every host the client calls — declare these as outbound hosts in the plugin manifest. */
+/** Every host the client calls. The manifest egress also needs UNIPILE_AUTH_HOST (the Connect link host). */
 export function outboundHosts(): string[] {
   return [UNIPILE_HOST];
 }

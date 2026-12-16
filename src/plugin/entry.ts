@@ -54,7 +54,7 @@ export const plugin = defineCommunityPlugin({
     },
   },
   outbox: async (ctx: OutboxContext) => {
-    const result = await runOutbox(ctx.bridge.inbox.outbox, hostAccounts(ctx), await developerClient(ctx, 9_000));
+    const result = await runOutbox(ctx.bridge.inbox.outbox, hostAccounts(ctx), await developerClient(ctx, 9_000), (message) => ctx.log.warn(message));
     await ctx.log.info(`outbox: sent ${result.sent}, failed ${result.failed}`);
   },
   connect: { start: connectStart },

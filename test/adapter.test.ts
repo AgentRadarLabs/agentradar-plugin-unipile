@@ -187,11 +187,12 @@ describe("account events", () => {
     expect(a.bind).toHaveBeenCalledWith({ externalAccountId: "acc_new", label: "shop", state: "st_1" });
   });
 
-  it("does not bind again when the added account is already bound (a redelivered event)", async () => {
+  it("does not bind again when the added account is already bound, and marks it working (redelivery or second sign-in)", async () => {
     const a = fakeAccounts(["acc_new"]);
     const out = await run(event("account.add", { account: { id: "acc_new" }, state: "st_1" }), a.host);
     expect(out).toEqual({ status: "account-event", kind: "added" });
     expect(a.bind).not.toHaveBeenCalled();
+    expect(a.setStatus).toHaveBeenCalledWith({ externalAccountId: "acc_new", status: "ok" });
   });
 
   it("checks the signature of an account event too, and binds nothing when it fails", async () => {
@@ -323,9 +324,11 @@ describe("runOutbox", () => {
 
   it("leaves every reply queued, without pulling or calling Unipile, when the developer key is not set", async () => {
     const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2" })]]);
-    const r = await runOutbox(outbox, OUT_ACCOUNTS, undefined);
+    const warn = vi.fn(async (_: string) => {});
+    const r = await runOutbox(outbox, OUT_ACCOUNTS, undefined, warn);
     expect(r).toEqual({ sent: 0, failed: 0 });
     expect(acks).toHaveLength(0);
+    expect(warn.mock.calls[0]![0]).toMatch(/UNIPILE_API_KEY/);
   });
 
   it("acks a failed send with a short reason, and never leaks the key", async () => {

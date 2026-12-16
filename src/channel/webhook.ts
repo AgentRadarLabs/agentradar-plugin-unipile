@@ -95,7 +95,7 @@ export function verifyUnipileSignature(
   return matched ? { ok: true, timestamp } : { ok: false, reason: "mismatch" };
 }
 
-/** Parse a delivery body into its envelope. Null for invalid JSON or missing id / type / account_id / payload. */
+/** Parse a delivery body into its envelope. Null for invalid JSON or missing id / type / account_id, or a missing payload on a non-account event (an account event without one gets `{}`). */
 export function parseUnipileEvent(body: string): UnipileEvent | null {
   let json: unknown;
   try {
@@ -111,7 +111,8 @@ export function parseUnipileEvent(body: string): UnipileEvent | null {
   if (typeof id !== "string" || id === "") return null;
   if (typeof type !== "string" || type === "") return null;
   if (typeof accountId !== "string" || accountId === "") return null;
-  // Account status events may come without a payload; a message event without one is dropped by its mapper.
+  // Account events may come without a payload (read as empty); any other event needs one.
+  if ((payload === undefined || payload === null) && !type.startsWith("account.")) return null;
   const event: UnipileEvent = { id, type, accountId, payload: payload ?? {} };
   if (typeof accountProvider === "string") event.accountProvider = accountProvider;
   if (typeof accountName === "string" && accountName !== "") event.accountName = accountName;

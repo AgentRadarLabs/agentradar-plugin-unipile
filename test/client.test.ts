@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
+  UNIPILE_AUTH_HOST,
   UNIPILE_BASE_URL,
+  UNIPILE_HOST,
   UnipileClient,
   UnipileError,
   configFromEnv,
@@ -25,6 +28,9 @@ describe("config", () => {
   it("uses the fixed v2 base URL and a single outbound host", () => {
     expect(UNIPILE_BASE_URL).toBe("https://api.unipile.com/v2/");
     expect(outboundHosts()).toEqual(["api.unipile.com"]);
+    // The manifest egress must also carry the Connect link host, or AgentRadar refuses the link.
+    const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { egress: string[] };
+    expect([...manifest.egress].sort()).toEqual([UNIPILE_HOST, UNIPILE_AUTH_HOST].sort());
     expect(clientWith(mockFetch(200, {})).host).toBe("api.unipile.com");
   });
   it("reads only the API key from env and complains when missing", () => {

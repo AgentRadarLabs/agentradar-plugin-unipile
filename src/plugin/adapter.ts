@@ -127,8 +127,8 @@ export interface EndpointWiring {
 }
 
 /**
- * Handle one account lifecycle event. Added with a `state`: bind the account to the install's company with it, unless it is already bound (a
- * redelivery); a refusal because another company holds the id is logged and dropped, a retry cannot help). Added without a
+ * Handle one account lifecycle event. Added with a `state`: bind the account to the install's company with it, or, when it is already bound (a
+ * redelivery or a second sign-in), mark it working; a refusal because another company holds the id is logged and dropped, a retry cannot help). Added without a
  * `state`: nothing to bind with, skipped with a warning. Disconnected or errored: the account shows "Needs
  * reconnect"; running and reconnected clear it. Status changes only touch accounts that are bound.
  */
@@ -140,8 +140,12 @@ export async function handleAccountEvent(event: AccountEvent, wiring: Pick<Endpo
       await warn?.("a Unipile account was added without a state value; not bound");
       return;
     }
-    // A redelivered event: the first bind already used the single-use state, so binding again would be refused.
-    if ((await accounts.list()).some((a) => a.externalAccountId === externalAccountId)) return;
+    // Already bound to this company: a redelivered event (its single-use state is spent) or a fresh sign-in of the
+    // same account through Connect. Either way it works now, so clear any "Needs reconnect" instead of binding again.
+    if ((await accounts.list()).some((a) => a.externalAccountId === externalAccountId)) {
+      await accounts.setStatus({ externalAccountId, status: "ok" });
+      return;
+    }
     try {
       await accounts.bind({ externalAccountId, ...(event.label !== undefined ? { label: event.label } : {}), state: event.state });
     } catch (err) {
@@ -219,10 +223,14 @@ export async function runOutbox(
   outbox: HostOutbox,
   accounts: Pick<HostAccounts, "list">,
   client: UnipileClient | undefined,
+  warn?: (message: string) => Promise<void>,
 ): Promise<OutboxRunResult> {
   const totals: OutboxRunResult = { sent: 0, failed: 0 };
   // Without the key nothing can be sent: leave every reply queued for when the key is set, rather than fail it.
-  if (client === undefined) return totals;
+  if (client === undefined) {
+    await warn?.(`${SECRET_API_KEY} is not set: replies stay queued until it is`);
+    return totals;
+  }
   let bound: Set<string> | undefined;
 
   async function isBound(channelId: string): Promise<boolean> {
