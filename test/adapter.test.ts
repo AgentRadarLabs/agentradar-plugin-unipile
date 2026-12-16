@@ -187,6 +187,13 @@ describe("account events", () => {
     expect(a.bind).toHaveBeenCalledWith({ externalAccountId: "acc_new", label: "shop", state: "st_1" });
   });
 
+  it("does not bind again when the added account is already bound (a redelivered event)", async () => {
+    const a = fakeAccounts(["acc_new"]);
+    const out = await run(event("account.add", { account: { id: "acc_new" }, state: "st_1" }), a.host);
+    expect(out).toEqual({ status: "account-event", kind: "added" });
+    expect(a.bind).not.toHaveBeenCalled();
+  });
+
   it("checks the signature of an account event too, and binds nothing when it fails", async () => {
     const a = fakeAccounts([]);
     const text = event("account.add", { state: "st_1" });
@@ -314,11 +321,11 @@ describe("runOutbox", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("acks every reply failed, without calling Unipile, when the developer key is not set", async () => {
+  it("leaves every reply queued, without pulling or calling Unipile, when the developer key is not set", async () => {
     const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2" })]]);
     const r = await runOutbox(outbox, OUT_ACCOUNTS, undefined);
-    expect(r).toEqual({ sent: 0, failed: 2 });
-    expect(acks[0]!.failed!.map((f) => f.reason.includes("UNIPILE_API_KEY"))).toEqual([true, true]);
+    expect(r).toEqual({ sent: 0, failed: 0 });
+    expect(acks).toHaveLength(0);
   });
 
   it("acks a failed send with a short reason, and never leaks the key", async () => {
@@ -388,7 +395,7 @@ describe("startConnect", () => {
     expect(out).toEqual({ url: "https://auth.example.test/s/1" });
     expect(calls[0]!.url).toBe("https://api.unipile.com/v2/auth/link");
     expect(calls[0]!.auth).toBe(KEY);
-    expect(JSON.parse(calls[0]!.body)).toMatchObject({ providers: ["INSTAGRAM"], state: "st_1", redirect_uri: "https://example.test/back", expires_on: "2026-03-01T10:30:00.000Z" });
+    expect(JSON.parse(calls[0]!.body)).toMatchObject({ providers: ["instagram"], state: "st_1", redirect_uri: "https://example.test/back", expires_on: "2026-03-01T10:30:00.000Z" });
     expect(JSON.parse(calls[0]!.body)).not.toHaveProperty("account_id");
   });
 

@@ -12,13 +12,15 @@
     "accounts:own"
   ],
   "egress": [
-    "api.unipile.com"
+    "api.unipile.com",
+    "auth.unipile.com"
   ],
   "providers": [
     {
       "name": "Unipile",
       "hosts": [
-        "api.unipile.com"
+        "api.unipile.com",
+        "auth.unipile.com"
       ]
     }
   ],

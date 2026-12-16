@@ -127,7 +127,10 @@ describe("parseUnipileEvent", () => {
     expect(parseUnipileEvent(JSON.stringify({ type: "message.new", account_id: "a", payload: {} }))).toBeNull();
     expect(parseUnipileEvent(JSON.stringify({ id: "e", account_id: "a", payload: {} }))).toBeNull();
     expect(parseUnipileEvent(JSON.stringify({ id: "e", type: "message.new", payload: {} }))).toBeNull();
-    expect(parseUnipileEvent(JSON.stringify({ id: "e", type: "message.new", account_id: "a" }))).toBeNull();
+  });
+
+  it("takes an event with no payload as an empty one (account status events)", () => {
+    expect(parseUnipileEvent(JSON.stringify({ id: "e", type: "account.status.disconnected", account_id: "a" }))?.payload).toEqual({});
   });
 });
 

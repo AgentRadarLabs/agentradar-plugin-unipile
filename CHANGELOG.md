@@ -7,7 +7,7 @@ webhook secret: they tap Connect and sign in to Instagram.
 - Developer secrets (set once by the plugin developer): `UNIPILE_API_KEY` and `UNIPILE_WEBHOOK_SECRET`. The three
   per-account connect fields (`api_key`, `account_id`, `webhook_secret`) are gone; connect kind is `hosted_link`.
 - Hosted sign-in: `connect.start({ state, redirectUri, reconnectAccountId? })` creates a Unipile v2 hosted auth link
-  (`POST /v2/auth/link`, providers `["INSTAGRAM"]`, the server's `state`, and the server's `redirectUri` as given)
+  (`POST /v2/auth/link`, providers `["instagram"]` (lowercase: Unipile refuses `"INSTAGRAM"`), the server's `state`, and the server's `redirectUri` as given)
   and returns its URL. With `reconnectAccountId` it is a reconnect of that account (only one the company has bound).
 - Accounts: Unipile's `account.add` event carries the `state`; the plugin binds the new account with it
   (`accounts.bind`). A bind refused (status 409, another company holds the id) is logged and dropped. Account ids for
@@ -16,9 +16,15 @@ webhook secret: they tap Connect and sign in to Instagram.
   `account.status.running` and `account.reconnect` clear it.
 - Events: one `events` endpoint per listing. The host routes an event by its signed, single-use `state` (30-minute
   lifetime) to the install it was issued for, or by its account id to the install that owns it, and drops anything
-  else. The manifest endpoint has no `auth` block: the host does not check `unipile-signature`.
+  else. The manifest endpoint names the `unipile-signature` header (the toolkit asks every endpoint for an `auth`
+  block), but at the listing address the host does not check it: it hands the header and raw body to the plugin.
 - Signature check: the plugin checks `unipile-signature` itself, on every delivery (messages and account events),
   with `UNIPILE_WEBHOOK_SECRET`; a delivery is refused when that secret is not set.
+- Egress: `api.unipile.com` and `auth.unipile.com`. The plugin never calls the second; it is the host of the hosted
+  sign-in page, and AgentRadar opens a Connect link only when its host is in the egress list.
+- Retries and gaps: a redelivered `account.add` for an account already bound to the company is skipped (its state is
+  single use). An account event without a `payload` is read as an empty one. Without `UNIPILE_API_KEY` the outbox is
+  not pulled, so replies stay queued until the key is set (they used to be acknowledged as failed).
 - Client: `createAuthLink`. The key stays in the `X-API-KEY` header and is redacted from errors.
 - Message send and receive logic is unchanged. The Unipile account id is the channel id.
 

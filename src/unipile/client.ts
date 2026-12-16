@@ -10,6 +10,9 @@
 /** The one host this client calls — declare it as the plugin's outbound host. */
 export const UNIPILE_HOST = "api.unipile.com";
 export const UNIPILE_BASE_URL = `https://${UNIPILE_HOST}/v2/`;
+/** Host of the hosted sign-in page that POST /auth/link returns. Never called by the plugin, but AgentRadar only opens a
+ * Connect link whose host is in the manifest egress, so it is declared there too. */
+export const UNIPILE_AUTH_HOST = "auth.unipile.com";
 
 export interface UnipileConfig {
   apiKey: string;
@@ -290,7 +293,7 @@ export class UnipileClient {
 
   /**
    * POST /v2/auth/link: a hosted sign-in link. Not account-scoped. Pass `accountId` to reconnect an existing
-   * account, else `providers` (for example ["INSTAGRAM"]). Returns the link; the key never appears in it.
+   * account, else `providers` (lowercase, for example ["instagram"]; Unipile refuses "INSTAGRAM"). Returns the link; the key never appears in it.
    */
   async createAuthLink(input: CreateAuthLinkInput): Promise<UnipileHostedAuthLink> {
     const body: Record<string, unknown> = {

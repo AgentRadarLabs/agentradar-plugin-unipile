@@ -6,7 +6,7 @@ A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox
 
 ## What's here
 
-- `src/unipile/client.ts` — small typed Unipile v2 client (built-in `fetch`, no runtime deps) for the fixed base URL `https://api.unipile.com/v2/`: list accounts, list chats, list/send messages. `outboundHosts()` returns the host list to declare in the manifest.
+- `src/unipile/client.ts` — small typed Unipile v2 client (built-in `fetch`, no runtime deps) for the fixed base URL `https://api.unipile.com/v2/`: list accounts, list chats, list/send messages. `outboundHosts()` returns the hosts it calls; the manifest also declares `auth.unipile.com`, the host of the hosted sign-in page (see "Notes").
 - `src/channel/` — Instagram channel layer, independent of the (unpublished) plugin SDK; see "Channel layer" below.
 - `scripts/smoke.ts` — live check against your Unipile account; prints only counts and statuses (no ids, hosts, message text or names: CI logs are public).
 - `manifest.json` — the plugin manifest (repo root: the reviewed manifest is the one the code imports).
@@ -18,7 +18,7 @@ A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox
 The plugin developer (not the customer) sets two secrets once, declared in `manifest.json` under `developerSecrets`:
 
 - `UNIPILE_API_KEY`: the Unipile API key, used for every call (sending replies and creating sign-in links).
-- `UNIPILE_WEBHOOK_SECRET`: the signing secret of the Unipile webhook, used by the plugin to check the `unipile-signature` header (AgentRadar only routes the request and hands the plugin the raw body and headers; it does not check the signature, and the plugin refuses every delivery while this secret is missing). Create the webhook in the Unipile dashboard for the events `message.new`, `account.add`, `account.reconnect` and `account.status.*`, pointed at the plugin's single events endpoint.
+- `UNIPILE_WEBHOOK_SECRET`: the signing secret of the Unipile webhook, used by the plugin to check the `unipile-signature` header (the manifest names the header, but AgentRadar only routes the request and hands the plugin the raw body and headers; it does not check the signature, and the plugin refuses every delivery while this secret is missing). Create the webhook in the Unipile dashboard for the events `message.new`, `account.add`, `account.reconnect` and `account.status.*`, pointed at the plugin's single events endpoint.
 
 A customer taps Connect and signs in to Instagram on Unipile's hosted page; Reconnect does the same for an account that needs it. The customer never enters a key, an account id or a secret. When Unipile reports the new account (`account.add`, with the `state` AgentRadar issued for the install), the plugin binds it to the customer's company; an account that Unipile reports as disconnected or errored shows "Needs reconnect".
 
@@ -73,4 +73,4 @@ npm version patch && git push --follow-tags
 
 - `UNIPILE_API_KEY` is read only from the environment (smoke test) or from the plugin's developer secrets at runtime. Never commit it, log it, or paste it in issues.
 - `.env` is gitignored. The client sends the key only in the `X-API-KEY` header and redacts it from error messages.
-- The client calls only `api.unipile.com` (port 443, `/v2/`); declare it as the plugin's outbound host.
+- The client calls only `api.unipile.com` (port 443, `/v2/`). The manifest egress also lists `auth.unipile.com`: the plugin never calls it, but the Connect link it returns points there, and AgentRadar opens a Connect link only when its host is in the egress list.

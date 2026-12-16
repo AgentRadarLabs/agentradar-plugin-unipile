@@ -127,8 +127,8 @@ export interface EndpointWiring {
 }
 
 /**
- * Handle one account lifecycle event. Added with a `state`: bind the account to the install's company with it (a
- * refusal because another company holds the id is logged and dropped, a retry cannot help). Added without a
+ * Handle one account lifecycle event. Added with a `state`: bind the account to the install's company with it, unless it is already bound (a
+ * redelivery); a refusal because another company holds the id is logged and dropped, a retry cannot help). Added without a
  * `state`: nothing to bind with, skipped with a warning. Disconnected or errored: the account shows "Needs
  * reconnect"; running and reconnected clear it. Status changes only touch accounts that are bound.
  */
@@ -140,6 +140,8 @@ export async function handleAccountEvent(event: AccountEvent, wiring: Pick<Endpo
       await warn?.("a Unipile account was added without a state value; not bound");
       return;
     }
+    // A redelivered event: the first bind already used the single-use state, so binding again would be refused.
+    if ((await accounts.list()).some((a) => a.externalAccountId === externalAccountId)) return;
     try {
       await accounts.bind({ externalAccountId, ...(event.label !== undefined ? { label: event.label } : {}), state: event.state });
     } catch (err) {
@@ -209,7 +211,7 @@ export interface OutboxRunResult {
 /**
  * Pull waiting replies, send each with Unipile and acknowledge. A reply's channel id is the Unipile account id; it
  * must be one of the company's bound accounts. `client` is built from the developer's key (undefined when the key is
- * not set: every reply is then acknowledged as failed). The thread key is the Unipile chat id (see toIngestInput). A
+ * not set: nothing is pulled, so replies stay queued). The thread key is the Unipile chat id (see toIngestInput). A
  * reply that cannot be sent (account not bound, no thread, a Unipile error) is acknowledged as failed with a short
  * reason, never thrown. Only the text is sent (attachments are not supported yet). Up to 5 pages of 20 per run.
  */
@@ -219,6 +221,8 @@ export async function runOutbox(
   client: UnipileClient | undefined,
 ): Promise<OutboxRunResult> {
   const totals: OutboxRunResult = { sent: 0, failed: 0 };
+  // Without the key nothing can be sent: leave every reply queued for when the key is set, rather than fail it.
+  if (client === undefined) return totals;
   let bound: Set<string> | undefined;
 
   async function isBound(channelId: string): Promise<boolean> {
@@ -245,12 +249,11 @@ export async function runOutbox(
 }
 
 async function sendItem(
-  client: UnipileClient | undefined,
+  client: UnipileClient,
   isBound: (channelId: string) => Promise<boolean>,
   item: HostOutboxItem,
 ): Promise<SendResult> {
   if (item.threadKey === undefined || item.threadKey === "") return { id: item.id, ok: false, error: "no thread to reply in" };
-  if (client === undefined) return { id: item.id, ok: false, error: `the plugin has no Unipile key (${SECRET_API_KEY})` };
   if (!(await isBound(item.channelId))) return { id: item.id, ok: false, error: "this account is not connected" };
   return sendOutbound(client, { id: item.id, accountId: item.channelId, threadId: item.threadKey, text: item.text });
 }
@@ -290,7 +293,7 @@ export async function startConnect(
     expiresOn: new Date(now().getTime() + AUTH_LINK_TTL_MS),
   };
   if (input.reconnectAccountId === undefined) {
-    return { url: (await client.createAuthLink({ ...common, providers: ["INSTAGRAM"] })).link };
+    return { url: (await client.createAuthLink({ ...common, providers: ["instagram"] })).link };
   }
   if (!(await accounts.list()).some((a) => a.externalAccountId === input.reconnectAccountId)) {
     throw new Error("this account is not connected to this company");

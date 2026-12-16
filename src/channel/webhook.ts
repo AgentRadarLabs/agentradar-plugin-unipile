@@ -111,8 +111,8 @@ export function parseUnipileEvent(body: string): UnipileEvent | null {
   if (typeof id !== "string" || id === "") return null;
   if (typeof type !== "string" || type === "") return null;
   if (typeof accountId !== "string" || accountId === "") return null;
-  if (payload === undefined || payload === null) return null;
-  const event: UnipileEvent = { id, type, accountId, payload };
+  // Account status events may come without a payload; a message event without one is dropped by its mapper.
+  const event: UnipileEvent = { id, type, accountId, payload: payload ?? {} };
   if (typeof accountProvider === "string") event.accountProvider = accountProvider;
   if (typeof accountName === "string" && accountName !== "") event.accountName = accountName;
   return event;
