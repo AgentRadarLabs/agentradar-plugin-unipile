@@ -2,7 +2,7 @@
 
 A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox to [Unipile](https://developer.unipile.com/). Instagram first, LinkedIn later. Built only with public docs and the public plugin SDK.
 
-> Status: 0.2.0. Runs on the developer's own Unipile key; customers only sign in to Instagram. Messages arrive by Unipile push (`message.new`); see CHANGELOG.md.
+> Status: 0.2.1. Runs on the developer's own Unipile key; customers only sign in to Instagram. Messages arrive by Unipile push (`message.new`); see CHANGELOG.md.
 
 ## What's here
 

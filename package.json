@@ -1,6 +1,6 @@
 {
   "name": "agentradar-plugin-unipile",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "AgentRadar plugin: Unipile-powered messaging inbox (Instagram first)",
   "type": "module",
   "license": "MIT",

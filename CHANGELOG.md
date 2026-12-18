@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+No code change: the same source as 0.2.0 under a new number, so AgentRadar builds it again. The 0.2.0 build failed on
+AgentRadar's side, and a plugin version number can be submitted only once.
+
 ## 0.2.0
 
 The plugin now runs on the developer's own Unipile key. The customer no longer pastes a key, an account id or a
