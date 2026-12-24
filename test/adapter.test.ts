@@ -259,13 +259,12 @@ describe("clientFetch", () => {
   });
 });
 
-function fakeOutbox(pages: HostOutboxItem[][]) {
+function fakeOutbox(items: HostOutboxItem[]) {
   const acks: Array<{ ids: string[]; failed?: Array<{ id: string; reason: string }> }> = [];
-  const pull = vi.fn(async () => ({ items: pages.shift() ?? [] }));
+  const pull = vi.fn(async (input?: { limit?: number }) => ({ items: items.splice(0, input?.limit ?? 20) }));
   const outbox: HostOutbox = { pull, ack: async (a) => { acks.push(a); } };
   return { outbox, acks, pull };
 }
-
 
 function clientWith(handler: (url: string, init: RequestInit) => Response) {
   const calls: Array<{ url: string; body: string; auth: string }> = [];
@@ -292,7 +291,7 @@ describe("runOutbox", () => {
 
   it("sends each reply into its bound Unipile account and chat with the developer key, and acks the sent ids", async () => {
     const { client, calls } = clientWith(ok);
-    const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2", channelId: "acc_2", threadKey: "chat_9", text: "second" })]]);
+    const { outbox, acks } = fakeOutbox([item(), item({ id: "o2", channelId: "acc_2", threadKey: "chat_9", text: "second" })]);
     const r = await runOutbox(outbox, OUT_ACCOUNTS, client);
     expect(r).toEqual({ sent: 2, failed: 0 });
     expect(calls.map((c) => c.url)).toEqual([
@@ -301,29 +300,29 @@ describe("runOutbox", () => {
     ]);
     expect(JSON.parse(calls[0]!.body)).toEqual({ text: "hello" });
     expect(calls.map((c) => c.auth)).toEqual([KEY, KEY]);
-    expect(acks).toEqual([{ ids: ["o1", "o2"] }]);
+    expect(acks).toEqual([{ ids: ["o1"] }, { ids: ["o2"] }]);
   });
 
   it("lists accounts once per run", async () => {
     const { client } = clientWith(ok);
     const accounts = fakeAccounts(["acc_1"]);
-    const { outbox } = fakeOutbox([[item({ id: "a" }), item({ id: "b" }), item({ id: "c" })]]);
+    const { outbox } = fakeOutbox([item({ id: "a" }), item({ id: "b" }), item({ id: "c" })]);
     expect((await runOutbox(outbox, accounts.host, client)).sent).toBe(3);
     expect(accounts.list).toHaveBeenCalledTimes(1);
   });
 
   it("acks a reply failed, with a plain reason and no throw, when its account is not bound", async () => {
     const { client, calls } = clientWith(ok);
-    const { outbox, acks } = fakeOutbox([[item({ id: "ghost", channelId: "acc_ghost" }), item({ id: "fine" })]]);
+    const { outbox, acks } = fakeOutbox([item({ id: "ghost", channelId: "acc_ghost" }), item({ id: "fine" })]);
     const r = await runOutbox(outbox, OUT_ACCOUNTS, client);
     expect(r).toEqual({ sent: 1, failed: 1 });
-    expect(acks[0]!.ids).toEqual(["fine"]);
     expect(acks[0]!.failed![0]!.reason).toMatch(/not connected/);
+    expect(acks[1]).toEqual({ ids: ["fine"] });
     expect(calls).toHaveLength(1);
   });
 
   it("leaves every reply queued, without pulling or calling Unipile, when the developer key is not set", async () => {
-    const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2" })]]);
+    const { outbox, acks } = fakeOutbox([item(), item({ id: "o2" })]);
     const warn = vi.fn(async (_: string) => {});
     const r = await runOutbox(outbox, OUT_ACCOUNTS, undefined, warn);
     expect(r).toEqual({ sent: 0, failed: 0 });
@@ -333,33 +332,30 @@ describe("runOutbox", () => {
 
   it("acks a failed send with a short reason, and never leaks the key", async () => {
     const { client } = clientWith(() => new Response(JSON.stringify({ title: `Forbidden ${KEY}` }), { status: 403 }));
-    const { outbox, acks } = fakeOutbox([[item()]]);
+    const { outbox, acks } = fakeOutbox([item()]);
     const r = await runOutbox(outbox, OUT_ACCOUNTS, client);
     expect(r).toEqual({ sent: 0, failed: 1 });
     expect(acks).toHaveLength(1);
     expect(acks[0]!.ids).toEqual([]);
     expect(acks[0]!.failed![0]!.id).toBe("o1");
-    expect(acks[0]!.failed![0]!.reason).toMatch(/403/);
-    expect(acks[0]!.failed![0]!.reason).not.toContain(KEY);
-    expect(acks[0]!.failed![0]!.reason.length).toBeLessThanOrEqual(500);
+    expect(acks[0]!.failed![0]!.reason).toBe("Unipile answered 403 Forbidden");
   });
 
   it("fails a reply with no thread or no text without calling Unipile", async () => {
     const { client, calls } = clientWith(ok);
-    const { outbox, acks } = fakeOutbox([[item({ threadKey: undefined }), item({ id: "o2", text: "" })]]);
+    const { outbox, acks } = fakeOutbox([item({ threadKey: undefined }), item({ id: "o2", text: "" })]);
     const r = await runOutbox(outbox, OUT_ACCOUNTS, client);
     expect(r).toEqual({ sent: 0, failed: 2 });
     expect(calls).toHaveLength(0);
-    expect(acks[0]!.failed!.map((f) => f.id)).toEqual(["o1", "o2"]);
+    expect(acks.map((a) => a.failed![0]!.id)).toEqual(["o1", "o2"]);
   });
 
-  it("mixes sent and failed in one ack", async () => {
+  it("acks each reply on its own, sent or failed", async () => {
     let n = 0;
     const { client } = clientWith(() => (n++ === 0 ? new Response("{}", { status: 200 }) : new Response("{}", { status: 500 })));
-    const { outbox, acks } = fakeOutbox([[item(), item({ id: "o2" })]]);
+    const { outbox, acks } = fakeOutbox([item(), item({ id: "o2" })]);
     await runOutbox(outbox, OUT_ACCOUNTS, client);
-    expect(acks[0]!.ids).toEqual(["o1"]);
-    expect(acks[0]!.failed!.map((f) => f.id)).toEqual(["o2"]);
+    expect(acks).toEqual([{ ids: ["o1"] }, { ids: [], failed: [{ id: "o2", reason: "Unipile answered 500 Internal Server Error; the message may have been sent" }] }]);
   });
 
   it("does not ack, or look up accounts, when nothing is waiting", async () => {
@@ -372,19 +368,110 @@ describe("runOutbox", () => {
     expect(accounts.list).not.toHaveBeenCalled();
   });
 
-  it("keeps pulling while pages are full, at most 5 rounds", async () => {
-    const page = (p: number) => Array.from({ length: 20 }, (_, i) => item({ id: `o${p}-${i}` }));
-    const { client } = clientWith(ok);
-    const { outbox, acks } = fakeOutbox(Array.from({ length: 8 }, (_, p) => page(p)));
-    const r = await runOutbox(outbox, OUT_ACCOUNTS, client);
-    expect(r.sent).toBe(100);
-    expect(acks).toHaveLength(5);
+  it("pulls one reply at a time and acks it before pulling the next, until none is left", async () => {
+    const log: string[] = [];
+    const { client } = clientWith(() => { log.push("send"); return ok(); });
+    const { outbox, pull } = fakeOutbox([item({ id: "a" }), item({ id: "b" })]);
+    const logged: HostOutbox = {
+      pull: async (i) => { log.push("pull"); return outbox.pull(i); },
+      ack: async (a) => { log.push("ack"); await outbox.ack(a); },
+    };
+    expect(await runOutbox(logged, OUT_ACCOUNTS, client)).toEqual({ sent: 2, failed: 0 });
+    expect(log).toEqual(["pull", "send", "ack", "pull", "send", "ack", "pull"]);
+    expect(pull.mock.calls.every((c) => c[0]?.limit === 1)).toBe(true);
   });
 
-  it("rethrows when the ack fails", async () => {
+  it("starts no new pull once 15 s have passed since the run began", async () => {
+    let ms = 0;
+    const { client } = clientWith(() => { ms += 5_000; return ok(); });
+    const waiting = Array.from({ length: 10 }, (_, i) => item({ id: `o${i}` }));
+    const { outbox, acks, pull } = fakeOutbox(waiting);
+    expect(await runOutbox(outbox, OUT_ACCOUNTS, client, undefined, () => new Date(ms))).toEqual({ sent: 3, failed: 0 });
+    expect(pull).toHaveBeenCalledTimes(3);
+    expect(acks).toHaveLength(3);
+    expect(waiting).toHaveLength(7);
+  });
+
+  it("tries a failed ack once more with the same input, and carries on when that works", async () => {
     const { client } = clientWith(ok);
-    const outbox: HostOutbox = { pull: async () => ({ items: [item()] }), ack: async () => { throw new Error("ack failed"); } };
-    await expect(runOutbox(outbox, OUT_ACCOUNTS, client)).rejects.toThrow("ack failed");
+    const { outbox } = fakeOutbox([item(), item({ id: "o2" })]);
+    const ack = vi.fn(async (_: { ids: string[] }) => {});
+    ack.mockRejectedValueOnce(new Error("blip"));
+    expect(await runOutbox({ pull: outbox.pull, ack }, OUT_ACCOUNTS, client)).toEqual({ sent: 2, failed: 0 });
+    expect(ack.mock.calls.map((c) => c[0].ids)).toEqual([["o1"], ["o1"], ["o2"]]);
+  });
+
+  it("stops with the error, sending and pulling nothing more, when the ack fails twice", async () => {
+    const { client, calls } = clientWith(ok);
+    const { outbox, pull } = fakeOutbox([item(), item({ id: "o2" })]);
+    const ack = vi.fn(async (): Promise<void> => { throw new Error("ack failed"); });
+    await expect(runOutbox({ pull: outbox.pull, ack }, OUT_ACCOUNTS, client)).rejects.toThrow("ack failed");
+    expect(ack).toHaveBeenCalledTimes(2);
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("says in plain words why a send failed, with no ids or path, and sends only once", async () => {
+    const cases: Array<[() => Response, string]> = [
+      [() => { throw new DOMException("timed out on acc_1 chat_1", "TimeoutError"); }, "Unipile did not answer in time; the message may have been sent"],
+      [() => { throw new TypeError("fetch failed: /acc_1/chats/chat_1"); }, "The connection to Unipile failed; the message may have been sent"],
+      [() => new Response(JSON.stringify({ title: "chat chat_1 of acc_1" }), { status: 429 }), "Unipile answered 429 Too Many Requests"],
+      [() => new Response("", { status: 503 }), "Unipile answered 503 Service Unavailable; the message may have been sent"],
+    ];
+    for (const [answer, text] of cases) {
+      const { client, calls } = clientWith(answer);
+      const { outbox, acks } = fakeOutbox([item()]);
+      await runOutbox(outbox, OUT_ACCOUNTS, client);
+      expect(acks).toEqual([{ ids: [], failed: [{ id: "o1", reason: text }] }]);
+      expect(calls).toHaveLength(1);
+    }
+  });
+});
+
+describe("sender name", () => {
+  const chat = (over: Record<string, unknown> = {}) => () =>
+    new Response(JSON.stringify({ object: "Chat", id: "chat_1", name: "chat name", is_1to1: true, user: { display_name: "Ada Lovelace" }, ...over }));
+
+  async function deliver(payload: Record<string, unknown>, answer?: () => Response) {
+    const { client, calls } = clientWith(answer ?? chat());
+    const lookupClient = vi.fn(async () => client);
+    const ingest = vi.fn(async (_: HostIngestInput) => ({ ok: true as const, duplicate: false }));
+    const text = body({}, payload);
+    const out = await handleHostDelivery(delivery(text, { "unipile-signature": sign(text) }), {
+      ingest, accounts: fakeAccounts(["acc_1"]).host, webhookSecret: SECRET, now: NOW, lookupClient,
+    });
+    expect(out).toEqual({ status: "ingested", count: 1 });
+    return { input: ingest.mock.calls[0]![0], calls, lookupClient };
+  }
+
+  it("takes the name from the payload's sender, without a lookup", async () => {
+    const r = await deliver({ sender: { display_name: "  Grace \n\t Hopper " } });
+    expect(r.input.fromName).toBe("Grace Hopper");
+    expect(r.lookupClient).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the sender's handle", async () => {
+    expect((await deliver({ sender: { display_name: "", public_identifier: "grace.h" } })).input.fromName).toBe("grace.h");
+  });
+
+  it("reads the 1:1 chat once when the payload has no name", async () => {
+    const r = await deliver({});
+    expect(r.input.fromName).toBe("Ada Lovelace");
+    expect(r.calls.map((c) => c.url)).toEqual(["https://api.unipile.com/v2/acc_1/chats/chat_1"]);
+  });
+
+  it("uses the chat's name when the chat has no user, and none for a group chat", async () => {
+    expect((await deliver({}, chat({ user: undefined }))).input.fromName).toBe("chat name");
+    expect((await deliver({}, chat({ is_1to1: false }))).input).not.toHaveProperty("fromName");
+  });
+
+  it("still ingests, without a name, when the lookup fails, and does not retry it", async () => {
+    for (const answer of [() => new Response("{}", { status: 429 }), () => { throw new DOMException("late", "TimeoutError"); }, () => new Response("not json")]) {
+      const r = await deliver({}, answer);
+      expect(r.input).not.toHaveProperty("fromName");
+      expect(r.input.text).toBe("héllo");
+      expect(r.calls).toHaveLength(1);
+    }
   });
 });
 

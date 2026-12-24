@@ -2,11 +2,11 @@
 
 A third-party [AgentRadar](https://agentradar.com) plugin that connects an inbox to [Unipile](https://developer.unipile.com/). Instagram first, LinkedIn later. Built only with public docs and the public plugin SDK.
 
-> Status: 0.2.1. Runs on the developer's own Unipile key; customers only sign in to Instagram. Messages arrive by Unipile push (`message.new`); see CHANGELOG.md.
+> Status: 0.2.2. Runs on the developer's own Unipile key; customers only sign in to Instagram. Messages arrive by Unipile push (`message.new`); see CHANGELOG.md.
 
 ## What's here
 
-- `src/unipile/client.ts` — small typed Unipile v2 client (built-in `fetch`, no runtime deps) for the fixed base URL `https://api.unipile.com/v2/`: list accounts, list chats, list/send messages. `outboundHosts()` returns the hosts it calls; the manifest also declares `auth.unipile.com`, the host of the hosted sign-in page (see "Notes").
+- `src/unipile/client.ts` — small typed Unipile v2 client (built-in `fetch`, no runtime deps) for the fixed base URL `https://api.unipile.com/v2/`: list accounts, list chats, get one chat, list/send messages. `outboundHosts()` returns the hosts it calls; the manifest also declares `auth.unipile.com`, the host of the hosted sign-in page (see "Notes").
 - `src/channel/` — Instagram channel layer, independent of the (unpublished) plugin SDK; see "Channel layer" below.
 - `scripts/smoke.ts` — live check against your Unipile account; prints only counts and statuses (no ids, hosts, message text or names: CI logs are public).
 - `manifest.json` — the plugin manifest (repo root: the reviewed manifest is the one the code imports).
@@ -21,6 +21,11 @@ The plugin developer (not the customer) sets two secrets once, declared in `mani
 - `UNIPILE_WEBHOOK_SECRET`: the signing secret of the Unipile webhook, used by the plugin to check the `unipile-signature` header (the manifest names the header, but AgentRadar only routes the request and hands the plugin the raw body and headers; it does not check the signature, and the plugin refuses every delivery while this secret is missing). Create the webhook in the Unipile dashboard for the events `message.new`, `account.add`, `account.reconnect` and `account.status.*`, pointed at the plugin's single events endpoint.
 
 A customer taps Connect and signs in to Instagram on Unipile's hosted page; Reconnect does the same for an account that needs it. The customer never enters a key, an account id or a secret. When Unipile reports the new account (`account.add`, with the `state` AgentRadar issued for the install), the plugin binds it to the customer's company; an account that Unipile reports as disconnected or errored shows "Needs reconnect".
+
+## Replies and sender names
+
+- Outbox: one reply is pulled, sent and acknowledged before the next, and no new one is pulled after 15 s, so a run cut off by the function timeout has reported what it sent. A failed ack is retried once, then the run stops.
+- Sender name (`fromName`): taken from the `sender` of the `message.new` payload. When that is missing, one `GET /v2/{account_id}/chats/{chat_id}` with a 5 s limit reads it from the 1:1 chat; on any error the message is delivered without a name.
 
 ## Channel layer
 

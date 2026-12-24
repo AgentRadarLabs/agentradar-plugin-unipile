@@ -75,6 +75,13 @@ export interface UnipileAccount {
   is_locked: boolean;
 }
 
+/** The user object Unipile nests in a message (`sender`) and a 1:1 chat (`user`); only the fields read here. */
+export interface UnipileChatUser {
+  id?: string;
+  display_name?: string;
+  public_identifier?: string;
+}
+
 export interface UnipileChat {
   object: "Chat";
   id: string;
@@ -90,6 +97,8 @@ export interface UnipileChat {
   /** -1 means manually marked unread. */
   unread_count: number;
   user_id?: string;
+  /** The other participant of a 1:1 chat. */
+  user?: UnipileChatUser;
   last_message_timestamp?: string;
 }
 
@@ -110,6 +119,8 @@ export interface UnipileMessage {
   id: string;
   chat_id: string;
   sender_id: string;
+  /** Who sent it; documented on the Message object, not always present. */
+  sender?: UnipileChatUser;
   provider: UnipileProvider;
   /** Undefined when the message only has attachments. */
   text?: string;
@@ -190,6 +201,8 @@ export class UnipileError extends Error {
     message: string,
     readonly status: number | undefined,
     readonly body?: unknown,
+    /** True when no answer came within the request's time limit. */
+    readonly timedOut: boolean = false,
   ) {
     super(message);
     this.name = "UnipileError";
@@ -246,6 +259,11 @@ export class UnipileClient {
       query: { is_unread: isUnread, is_archived: isArchived, ...rest },
       fresh: true,
     });
+  }
+
+  /** GET /v2/{account_id}/chats/{chat_id} (Unipile's cached copy is fine here). */
+  getChat(accountId: string, chatId: string): Promise<UnipileChat> {
+    return this.request("GET", `/${encodeURIComponent(accountId)}/chats/${encodeURIComponent(chatId)}`);
   }
 
   /** GET /v2/{account_id}/inboxes */
@@ -341,11 +359,13 @@ export class UnipileClient {
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
       let res: Response;
+      const signal = AbortSignal.timeout(this.timeoutMs);
       try {
-        res = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+        res = await this.fetchImpl(url, { ...init, signal });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        throw new UnipileError(redact(`${method} ${path} failed: ${msg}`, this.apiKey), undefined);
+        const timedOut = signal.aborted || (err instanceof Error && err.name === "TimeoutError");
+        throw new UnipileError(redact(`${method} ${path} failed: ${msg}`, this.apiKey), undefined, undefined, timedOut);
       }
       const raw = await res.text();
       if (!res.ok && RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {

@@ -6,6 +6,7 @@
 import { handleUnipileDelivery } from "./endpoint.js";
 import type { DeliveryOutcome } from "./endpoint.js";
 import { sendOutbound } from "../channel/instagram.js";
+import { cleanName, userName } from "../channel/name.js";
 import type { AccountEvent } from "../channel/webhook.js";
 import type { InboundMessage, SendResult } from "../channel/types.js";
 import type { UnipileClient } from "../unipile/client.js";
@@ -27,6 +28,8 @@ export interface HostIngestInput {
   deliveryId: string;
   text: string;
   from: string;
+  /** The sender's name, 1 to 80 characters: shown to the human who approves a new sender. */
+  fromName?: string;
   threadKey?: string;
   oneToOne?: boolean;
   own?: boolean;
@@ -87,6 +90,7 @@ export function toIngestInput(m: InboundMessage, channelId: string = m.accountId
     threadKey: m.threadId,
     occurredAt: m.sentAt,
   };
+  if (m.senderName !== undefined) input.fromName = m.senderName;
   if (m.isFromMe) input.own = true;
   return input;
 }
@@ -123,6 +127,8 @@ export interface EndpointWiring {
   /** The developer's Unipile webhook secret (UNIPILE_WEBHOOK_SECRET). Without it every delivery is refused. */
   webhookSecret: string | undefined;
   warn?(message: string): Promise<void>;
+  /** A client with a short timeout, asked for only when a message carries no sender name. */
+  lookupClient?(): Promise<UnipileClient | undefined>;
   now?: () => Date;
 }
 
@@ -163,6 +169,23 @@ export async function handleAccountEvent(event: AccountEvent, wiring: Pick<Endpo
 }
 
 /**
+ * The sender's name from their 1:1 chat, one GET. Best effort: any failure, a group chat or no key means no name, and
+ * the message goes on without it.
+ */
+async function lookupSenderName(m: InboundMessage, wiring: Pick<EndpointWiring, "lookupClient" | "warn">): Promise<string | undefined> {
+  try {
+    const client = await wiring.lookupClient?.();
+    if (client === undefined) return undefined;
+    const chat = await client.getChat(m.accountId, m.threadId);
+    if (chat?.is_1to1 !== true) return undefined;
+    return userName(chat.user) ?? cleanName(chat.name);
+  } catch {
+    await wiring.warn?.("the sender's name could not be looked up; the message goes on without it").catch(() => {});
+    return undefined;
+  }
+}
+
+/**
  * Run one pushed delivery through the plugin's handler and into the host inbox. The signature is checked with the
  * developer's webhook secret (a delivery is refused when it is not set). A message is ingested under the Unipile
  * account id as channel id, only when that account is bound to the company; an event for any other account is
@@ -185,7 +208,8 @@ export async function handleHostDelivery(d: HostDelivery, wiring: EndpointWiring
     },
     async ingest(messages) {
       for (const m of messages) {
-        const result = await wiring.ingest(toIngestInput(m));
+        const senderName = m.senderName ?? (await lookupSenderName(m, wiring));
+        const result = await wiring.ingest(toIngestInput(senderName === undefined ? m : { ...m, senderName }));
         if (result.ingested === false && wiring.warn) {
           // The host's own rules refused it (for example an unknown channel): a retry cannot help, so log it only.
           await wiring.warn(`inbox refused a message: ${result.reason ?? "no reason given"}`);
@@ -204,8 +228,8 @@ export function clientFetch(hostFetch: (url: string, init?: RequestInit) => Prom
 }
 
 const MAX_REASON = 500;
-const PAGE = 20;
-const MAX_ROUNDS = 5;
+/** No new reply is pulled once a run is this old: a 9 s send then still ends inside the 30 s function limit. */
+const PULL_BUDGET_MS = 15_000;
 
 export interface OutboxRunResult {
   sent: number;
@@ -213,17 +237,20 @@ export interface OutboxRunResult {
 }
 
 /**
- * Pull waiting replies, send each with Unipile and acknowledge. A reply's channel id is the Unipile account id; it
- * must be one of the company's bound accounts. `client` is built from the developer's key (undefined when the key is
+ * Pull one waiting reply, send it with Unipile and acknowledge it at once, until none is left or 15 s have passed, so
+ * a run cut off by the function timeout has reported everything it sent. A reply's channel id is the Unipile account id;
+ * it must be one of the company's bound accounts. `client` is built from the developer's key (undefined when the key is
  * not set: nothing is pulled, so replies stay queued). The thread key is the Unipile chat id (see toIngestInput). A
  * reply that cannot be sent (account not bound, no thread, a Unipile error) is acknowledged as failed with a short
- * reason, never thrown. Only the text is sent (attachments are not supported yet). Up to 5 pages of 20 per run.
+ * reason, never thrown. An ack that fails is tried once more; if that fails too the run stops with its error and pulls
+ * nothing more. Only the text is sent (attachments are not supported yet).
  */
 export async function runOutbox(
   outbox: HostOutbox,
   accounts: Pick<HostAccounts, "list">,
   client: UnipileClient | undefined,
   warn?: (message: string) => Promise<void>,
+  now: () => Date = () => new Date(),
 ): Promise<OutboxRunResult> {
   const totals: OutboxRunResult = { sent: 0, failed: 0 };
   // Without the key nothing can be sent: leave every reply queued for when the key is set, rather than fail it.
@@ -231,6 +258,7 @@ export async function runOutbox(
     await warn?.(`${SECRET_API_KEY} is not set: replies stay queued until it is`);
     return totals;
   }
+  const startedAt = now().getTime();
   let bound: Set<string> | undefined;
 
   async function isBound(channelId: string): Promise<boolean> {
@@ -238,20 +266,27 @@ export async function runOutbox(
     return bound.has(channelId);
   }
 
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    const { items } = await outbox.pull({ limit: PAGE });
+  async function ack(input: Parameters<HostOutbox["ack"]>[0]): Promise<void> {
+    try {
+      await outbox.ack(input);
+    } catch {
+      await outbox.ack(input);
+    }
+  }
+
+  while (now().getTime() - startedAt < PULL_BUDGET_MS) {
+    const { items } = await outbox.pull({ limit: 1 });
     if (items.length === 0) break;
-    const ids: string[] = [];
-    const failed: Array<{ id: string; reason: string }> = [];
     for (const item of items) {
       const result = await sendItem(client, isBound, item);
-      if (result.ok) ids.push(item.id);
-      else failed.push({ id: item.id, reason: reason(result.error) });
+      if (result.ok) {
+        await ack({ ids: [item.id] });
+        totals.sent++;
+      } else {
+        await ack({ ids: [], failed: [{ id: item.id, reason: reason(result.error) }] });
+        totals.failed++;
+      }
     }
-    totals.sent += ids.length;
-    totals.failed += failed.length;
-    await outbox.ack(failed.length > 0 ? { ids, failed } : { ids });
-    if (items.length < PAGE) break;
   }
   return totals;
 }

@@ -637,7 +637,7 @@ describe("sendOutbound", () => {
         throw new UnipileError("POST /x -> 403 Forbidden", 403);
       }),
     });
-    expect(await sendOutbound(client, out)).toEqual({ id: "out_1", ok: false, error: "POST /x -> 403 Forbidden" });
+    expect(await sendOutbound(client, out)).toEqual({ id: "out_1", ok: false, error: "Unipile answered 403 Forbidden" });
   });
 
   it("rejects empty text without calling the API", async () => {

@@ -50,6 +50,7 @@ export const plugin = defineCommunityPlugin({
         warn: (message) => ctx.log.warn(message),
         accounts: hostAccounts(ctx),
         webhookSecret: await ctx.developerSecrets.get(SECRET_WEBHOOK_SECRET),
+        lookupClient: () => developerClient(ctx, 5_000),
       });
     },
   },

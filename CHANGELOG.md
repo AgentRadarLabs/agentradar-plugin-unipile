@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2
+
+- Replies are pulled, sent and acknowledged one at a time, so a run cut off by the function timeout no longer leaves
+  sent replies unreported. No new reply is pulled after 15 s. A failed ack is retried once, then the run stops.
+- A failed reply now says why in plain words (for example "Unipile answered 403 Forbidden"), with no ids or request
+  path, and says when the message may have been sent anyway.
+- Messages now carry the sender's name, so approving a new sender shows more than a number. It comes from the pushed
+  message, or else from one lookup of the 1:1 chat (5 s limit; without it the message is delivered as before).
+
 ## 0.2.1
 
 No code change: the same source as 0.2.0 under a new number, so AgentRadar builds it again. The 0.2.0 build failed on

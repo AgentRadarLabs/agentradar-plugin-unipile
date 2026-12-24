@@ -20,6 +20,7 @@ import type {
   PollState,
   SendResult,
 } from "./types.js";
+import { userName } from "./name.js";
 
 const DEFAULT_MAX_CHATS = 20;
 const DEFAULT_MAX_PAGES = 3;
@@ -51,6 +52,8 @@ export function toInbound(accountId: string, message: UnipileMessage): InboundMe
     sentAt: toIso(message.timestamp),
   };
   if (message.text !== undefined && message.text !== null) inbound.text = message.text;
+  const senderName = userName(message.sender);
+  if (senderName !== undefined) inbound.senderName = senderName;
   return inbound;
 }
 
@@ -256,6 +259,35 @@ export async function pollInbound(
   return { messages, nextState, truncated };
 }
 
+const STATUS_NAMES: Record<number, string> = {
+  400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  408: "Request Timeout",
+  413: "Payload Too Large",
+  422: "Unprocessable Content",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  501: "Not Implemented",
+  502: "Bad Gateway",
+  503: "Service Unavailable",
+  504: "Gateway Timeout",
+};
+
+/** Why a send failed, in plain words for an agent: no ids, no request path, nothing Unipile wrote itself. */
+function sendFailureText(err: unknown): string {
+  const maybeSent = "; the message may have been sent";
+  const status = err instanceof UnipileError ? err.status : undefined;
+  if (status === undefined) {
+    const late = err instanceof UnipileError && err.timedOut;
+    return `${late ? "Unipile did not answer in time" : "The connection to Unipile failed"}${maybeSent}`;
+  }
+  const answered = `Unipile answered ${status}${STATUS_NAMES[status] ? ` ${STATUS_NAMES[status]}` : ""}`;
+  // A 2xx lands here only when its answer could not be read.
+  return status < 300 || status === 408 || status >= 500 ? `${answered}${maybeSent}` : answered;
+}
+
 /** Send one outbound message. Never throws: failures come back as { ok: false, error }. */
 export async function sendOutbound(client: UnipileClient, msg: OutboundMessage): Promise<SendResult> {
   if (!msg.text) return { id: msg.id, ok: false, error: "empty text" };
@@ -267,7 +299,7 @@ export async function sendOutbound(client: UnipileClient, msg: OutboundMessage):
     if (providerMessageId) result.providerMessageId = providerMessageId;
     return result;
   } catch (err) {
-    return { id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { id: msg.id, ok: false, error: sendFailureText(err) };
   }
 }
 

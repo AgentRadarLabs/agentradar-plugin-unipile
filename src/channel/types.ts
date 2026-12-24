@@ -10,6 +10,8 @@ export interface InboundMessage {
   threadId: string;
   accountId: string;
   senderId: string;
+  /** The sender's name, cleaned (see cleanName). Absent when Unipile gave none. */
+  senderName?: string;
   /** True when the connected account itself sent the message. */
   isFromMe: boolean;
   text?: string;
