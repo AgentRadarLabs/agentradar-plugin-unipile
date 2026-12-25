@@ -131,10 +131,10 @@ describe("handleUnipileDelivery", () => {
     expect(ingest).not.toHaveBeenCalled();
   });
 
-  it("ignores our own sends", async () => {
+  it("drops a deleted message", async () => {
     const { ingest, deps: d } = deps();
-    const out = await handleUnipileDelivery(delivery(envelope({ payload: msg({ is_sender: true }) })), d);
-    expect(out).toEqual({ status: "ignored", reason: "own-or-dropped" });
+    const out = await handleUnipileDelivery(delivery(envelope({ payload: msg({ is_deleted: true }) })), d);
+    expect(out).toEqual({ status: "ignored", reason: "dropped" });
     expect(ingest).not.toHaveBeenCalled();
   });
 

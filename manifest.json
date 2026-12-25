@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "slug": "unipile-instagram",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "displayName": "Unipile",
   "description": "Answer Instagram direct messages from your agents. Messages reach your inbox through Unipile and replies go back out the same way.",
   "needs": "A Unipile-supported Instagram account. You only sign in to Instagram when you tap Connect.",

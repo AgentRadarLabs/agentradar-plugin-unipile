@@ -44,7 +44,7 @@ export interface DeliveryDeps {
 export type DeliveryOutcome =
   | { status: "ingested"; count: number }
   | { status: "account-event"; kind: AccountEvent["kind"] }
-  | { status: "ignored"; reason: "not-post" | "event-type" | "own-or-dropped" | "not-instagram" | "unknown-account" };
+  | { status: "ignored"; reason: "not-post" | "event-type" | "dropped" | "not-instagram" | "unknown-account" };
 
 /**
  * Handle one pushed delivery. Resolves with the outcome; THROWS when the delivery should fail (bad signature,
@@ -85,7 +85,7 @@ export async function handleUnipileDelivery(
     return { status: "ignored", reason: "not-instagram" };
   }
   const inbound = inboundFromMessageNew(event);
-  if (inbound === null) return { status: "ignored", reason: "own-or-dropped" };
+  if (inbound === null) return { status: "ignored", reason: "dropped" };
 
   await deps.ingest([inbound], { deliveryId: delivery.deliveryId, eventId: event.id });
   return { status: "ingested", count: 1 };

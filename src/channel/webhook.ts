@@ -137,8 +137,9 @@ export function accountEventFromEvent(event: UnipileEvent): AccountEvent | null 
 
 /**
  * Map a message.new event to an inbound message. Null for other event types, messages toInbound drops
- * (deleted, hidden, reactions), our own sends (they fire message.new too) and accounts of another provider
- * (a company's Unipile key can also hold LinkedIn or WhatsApp accounts). A missing provider is accepted.
+ * (deleted, hidden, reactions) and accounts of another provider (a company's Unipile key can also hold LinkedIn or
+ * WhatsApp accounts). A missing provider is accepted. A message the account itself sent (from the Instagram app, or a
+ * reply of ours: both fire message.new) comes through with `isFromMe`; the host knows its own replies again.
  */
 export function inboundFromMessageNew(event: UnipileEvent): InboundMessage | null {
   if (event.type !== "message.new") return null;
@@ -146,7 +147,6 @@ export function inboundFromMessageNew(event: UnipileEvent): InboundMessage | nul
   const message = event.payload;
   if (typeof message !== "object" || message === null) return null;
   const m = message as UnipileMessage;
-  if (m.is_sender === true) return null;
   if (typeof m.id !== "string" || typeof m.chat_id !== "string" || typeof m.timestamp !== "string") return null;
   return toInbound(event.accountId, m);
 }
