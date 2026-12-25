@@ -135,12 +135,12 @@ describe("handleHostDelivery", () => {
     expect(warn.mock.calls[0]![0]).not.toContain("acc_other");
   });
 
-  it("ignores own sends and other event types without ingesting", async () => {
+  it("ignores deleted messages and other event types without ingesting", async () => {
     const ingest = okIngest();
     const { host } = fakeAccounts(["acc_1"]);
     const wiring = { ingest, accounts: host, webhookSecret: SECRET };
     const signed = (text: string) => delivery(text, { "unipile-signature": sign(text) });
-    expect(await handleHostDelivery(signed(body({}, { is_sender: true })), { ...wiring, now: NOW })).toMatchObject({ status: "ignored" });
+    expect(await handleHostDelivery(signed(body({}, { is_deleted: true })), { ...wiring, now: NOW })).toMatchObject({ status: "ignored" });
     expect(await handleHostDelivery(signed(body({ type: "message.read" })), { ...wiring, now: NOW })).toMatchObject({ status: "ignored" });
     expect(ingest).not.toHaveBeenCalled();
   });
@@ -458,6 +458,13 @@ describe("sender name", () => {
     const r = await deliver({});
     expect(r.input.fromName).toBe("Ada Lovelace");
     expect(r.calls.map((c) => c.url)).toEqual(["https://api.unipile.com/v2/acc_1/chats/chat_1"]);
+  });
+
+  it("hands over a message the account's owner sent as own, and never gives it the other person's name", async () => {
+    const r = await deliver({ is_sender: true, sender_id: "user_me" });
+    expect(r.input).toMatchObject({ own: true, from: "user_me", threadKey: "chat_1", text: "héllo", deliveryId: "m1" });
+    expect(r.input).not.toHaveProperty("fromName");
+    expect(r.lookupClient).not.toHaveBeenCalled();
   });
 
   it("uses the chat's name when the chat has no user, and none for a group chat", async () => {

@@ -151,9 +151,9 @@ describe("inboundFromMessageNew", () => {
     });
   });
 
-  it("ignores our own sends", () => {
+  it("marks a message the account itself sent", () => {
     const parsed = parseUnipileEvent(event("message.new", msg({ is_sender: true })));
-    expect(inboundFromMessageNew(parsed!)).toBeNull();
+    expect(inboundFromMessageNew(parsed!)).toMatchObject({ isFromMe: true, text: "hello" });
   });
 
   it("ignores other event types", () => {

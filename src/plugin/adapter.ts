@@ -208,7 +208,8 @@ export async function handleHostDelivery(d: HostDelivery, wiring: EndpointWiring
     },
     async ingest(messages) {
       for (const m of messages) {
-        const senderName = m.senderName ?? (await lookupSenderName(m, wiring));
+        // The chat names the other person, so an own message is never looked up.
+        const senderName = m.senderName ?? (m.isFromMe ? undefined : await lookupSenderName(m, wiring));
         const result = await wiring.ingest(toIngestInput(senderName === undefined ? m : { ...m, senderName }));
         if (result.ingested === false && wiring.warn) {
           // The host's own rules refused it (for example an unknown channel): a retry cannot help, so log it only.

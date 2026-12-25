@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- Messages the account's owner sends (for example from the Instagram app) are now handed to AgentRadar, marked as the
+  account's own, so an agent can see that a person has answered already. They were dropped before. AgentRadar stores them
+  without waking an agent, and does not store an agent's own reply a second time when Unipile reports it back.
+
 ## 0.2.2
 
 - Replies are pulled, sent and acknowledged one at a time, so a run cut off by the function timeout no longer leaves
